@@ -1,0 +1,6 @@
+build/
+log.txt
+*.ofx
+*.exe
+*.obj
+bundle/**/*.cpp
