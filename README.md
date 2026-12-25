@@ -106,6 +106,13 @@ cmake --build build-barry --config Release
 
 ## Adding a new plugin
 
+Full guide (the BarryShape pattern + everything a new plugin can
+reuse from the shared layer): **[docs/ADDING-A-PLUGIN.md](docs/ADDING-A-PLUGIN.md)**.
+In short: one folder per plugin under `Plugins/<Name>/` with its own
+`src/`, prefixed test targets and a unique plugin ID, reusing the
+shared OpenFX SDK, `Shared/cmake/` helpers (`barry_find_openfx_sdk`,
+`barry_add_plugin`), the root build/install script and `Distribution/`.
+
 1. Create `Plugins/<Name>/` following the BarryShape layout
    (`src/`, `resources/Info.plist.in`, `CMakeLists.txt`, `README.md`).
    The plugin `CMakeLists.txt` must work both standalone and via

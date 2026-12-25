@@ -127,21 +127,3 @@ will not appear until you quit and relaunch it.
 | `resources/Info.plist.in` | Bundle `Info.plist` template |
 | `build-install.bat` | Windows one-click standalone build + install |
 | `CMakeLists.txt` | Thin wrapper: prefixed tests + SDK lookup + one `barry_add_plugin(BarryShape ...)` call (`Shared/cmake/BarryPlugin.cmake` defines the target and stages the bundle) |
-
-
-## Simple single-folder install (for users who only want BarryShape)
-
-This `BarryShape` folder is **self-contained** - it does not need the
-rest of the DaVinciPlugins workspace:
-
-1. Copy this one folder anywhere (or unzip a release zip of it).
-2. Paste the OpenFX SDK into this folder's `SDK\` subfolder, so that
-   `SDK\include\ofxImageEffect.h` exists (see `SDK\README.md`).
-   Only this one step is manual; everything else is automatic.
-3. Double-click `build-install.bat` (needs Visual Studio 2022 with
-   "Desktop development with C++" and CMake, as in the workspace README).
-4. Restart DaVinci Resolve; BarryShape appears under
-   Effects > Open FX > BarryOFXPlugin.
-
-Maintainers publish that single folder with `make-simple-package.bat`
-in the workspace root (output: `Distribution\BarryShape\`).

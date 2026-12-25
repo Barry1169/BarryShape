@@ -18,11 +18,6 @@ Distribution/*
 OpenFX/SDK/*
 !OpenFX/SDK/.gitkeep
 
-# Single-folder plugin copies: SDK pasted into the plugin's own SDK# folder (see Plugins/BarryShape/SDK/README.md), never committed
-Plugins/*/SDK/*
-!Plugins/*/SDK/.gitkeep
-!Plugins/*/SDK/README.md
-
 # Debug logs written by plugins when their debug logging is enabled
 BarryShape.log
 log.txt
