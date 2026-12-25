@@ -47,6 +47,8 @@ static bool   gControllerLabels = true;                   // names written on th
 static double gControllerSize = 100.0;                    // button bar size, percent
 static int    gControllerPos = 0;                         // 0 bottom-left of viewer, 1 below shape, 2 above shape
 static double gControllerOpacity = 90.0;                  // button bar opacity, percent
+static bool   gViewOriginValid = false;                   // viewport corner known from a pen event?
+static double gViewOriginX = 0.0, gViewOriginY = 0.0;     // canonical coords of the viewer viewport's (0,0)
 
 // What a drag grabbed (set on PenDown, used on PenMotion until PenUp).
 enum DragMode { DM_None, DM_Point, DM_Edge, DM_Move, DM_Resize, DM_Rotate };
@@ -227,6 +229,30 @@ static void setBoolParamValue(OfxParamSetHandle ps, const char *name, double tim
 // One small on-screen control button, in display (screen-trivial) space.
 struct OverlayRect { double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0; };
 
+// Learn where the viewer's bottom-left corner sits in canonical
+// coordinates, from a pen event's viewport position. This is what lets
+// the control box stay pinned to the viewer corner (same screen spot,
+// same on-screen size) no matter how the image is zoomed/panned or how
+// the shape is resized - like the AI Background Remover panel.
+static void cacheViewOrigin(OfxPropertySetHandle inArgs)
+{
+    double pen[2] = { 0.0, 0.0 }, ps[2] = { 1.0, 1.0 };
+    int vp[2] = { 0, 0 };
+    if (gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 0, &pen[0]) != kOfxStatOK ||
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 1, &pen[1]) != kOfxStatOK)
+        return;
+    if (gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 0, &vp[0]) != kOfxStatOK ||
+        gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 1, &vp[1]) != kOfxStatOK)
+        return;
+    gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &ps[0]);
+    gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &ps[1]);
+    if (ps[0] <= 0.0 || ps[1] <= 0.0)
+        return;
+    gViewOriginX = pen[0] - vp[0] * ps[0];
+    gViewOriginY = pen[1] - vp[1] * ps[1];
+    gViewOriginValid = true;
+}
+
 // The control-box panel: a 3x2 grid of black buttons (like the AI
 // Background Remover panel), anchored bottom-left of the viewer by
 // default; Controller position can move it below/above the shape.
@@ -241,8 +267,8 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx
     if (!b.valid)
         return false;
     const double S = std::max(50.0, std::min(200.0, gControllerSize)) / 100.0;
-    const double bw = (gControllerLabels ? 82.0 : 34.0) * psx * S;
-    const double bh = 24.0 * psy * S;
+    const double bw = (gControllerLabels ? 92.0 : 34.0) * psx * S;
+    const double bh = 30.0 * psy * S;
     const double gapX = 4.0 * psx * S, gapY = 4.0 * psy * S;
     const double padX = 6.0 * psx * S, padY = 6.0 * psy * S;
     const double panelW = 3.0 * bw + 2.0 * gapX + 2.0 * padX;
@@ -256,18 +282,32 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx
     } else if (gControllerPos == 2) {   // above the shape (north), left-aligned
         x = b.x0;
         y = b.y1 + marginY;
+    } else {                            // bottom-left of the VIEWER: pinned to
+                                        // the screen corner, unaffected by zoom,
+                                        // pan or the shape's own size/position.
+        if (gViewOriginValid) {
+            x = gViewOriginX + marginX;
+            y = gViewOriginY + marginY;
+        } else {                        // no pen event yet: straddle the image's
+                                        // bottom-left corner (mostly outside it,
+                                        // like the AI Background Remover panel)
+            x = -0.72 * panelW;
+            y = marginY;
+        }
     }
-    if (gFrameExt[0] > 0.0) {
-        double maxX = gFrameExt[0] - marginX - panelW;
-        x = (maxX >= marginX) ? std::max(marginX, std::min(x, maxX)) : marginX;
-    } else if (x < marginX) {
-        x = marginX;
-    }
-    if (gFrameExt[1] > 0.0) {
-        double maxY = gFrameExt[1] - marginY - panelH;
-        y = (maxY >= marginY) ? std::max(marginY, std::min(y, maxY)) : marginY;
-    } else if (y < marginY) {
-        y = marginY;
+    if (gControllerPos != 0) {          // shape-relative anchors clamp inside the frame
+        if (gFrameExt[0] > 0.0) {
+            double maxX = gFrameExt[0] - marginX - panelW;
+            x = (maxX >= marginX) ? std::max(marginX, std::min(x, maxX)) : marginX;
+        } else if (x < marginX) {
+            x = marginX;
+        }
+        if (gFrameExt[1] > 0.0) {
+            double maxY = gFrameExt[1] - marginY - panelH;
+            y = (maxY >= marginY) ? std::max(marginY, std::min(y, maxY)) : marginY;
+        } else if (y < marginY) {
+            y = marginY;
+        }
     }
 
     if (panelOut) {
@@ -929,6 +969,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
 
     // ------------------------------------------------------------- PenDown
     if (strcmp(action, kOfxInteractActionPenDown) == 0) {
+        cacheViewOrigin(inArgs);
         loadPolygonParam(inArgs);
 
         double penArr[2] = { 0.0, 0.0 };
@@ -1217,6 +1258,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
 
     // ----------------------------------------------------------- PenMotion
     if (strcmp(action, kOfxInteractActionPenMotion) == 0) {
+        cacheViewOrigin(inArgs);
         if (gDragMode == DM_None && gDragIndex < 0)
             return kOfxStatReplyDefault;
 
