@@ -40,17 +40,21 @@ endif()
 # next to this plugin folder, and ../../../openfx next to the workspace.
 # ---------------------------------------------------------------------------
 if(NOT COMMAND barry_find_openfx_sdk)
-  set(_barry_sdk_helper "${CMAKE_CURRENT_SOURCE_DIR}/../../Shared/cmake/BarryOpenFXSDK.cmake")
-  if(NOT EXISTS "${_barry_sdk_helper}")
+  # Workspace build: ../../Shared/cmake. Single-folder copy: ./cmake
+  # (vendored copies of the two helpers - see cmake/ in this folder).
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../Shared/cmake/BarryOpenFXSDK.cmake")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../../Shared/cmake/BarryOpenFXSDK.cmake")
+  elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BarryOpenFXSDK.cmake")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/BarryOpenFXSDK.cmake")
+  else()
     message(FATAL_ERROR
-      "Shared/cmake/BarryOpenFXSDK.cmake not found relative to this plugin.\n"
-      "Build from the workspace root, or standalone within the DaVinciPlugins\n"
-      "workspace (Plugins/BarryShape next to Shared/ and OpenFX/).")
+      "BarryOpenFXSDK.cmake not found (looked in ../../Shared/cmake and ./cmake).")
   endif()
-  include("${_barry_sdk_helper}")
-  unset(_barry_sdk_helper)
 endif()
+# SDK search order: this folder's own SDK/ first (single-folder install:
+# paste the OpenFX SDK there), then the workspace-shared locations.
 barry_find_openfx_sdk(
+  "${CMAKE_CURRENT_SOURCE_DIR}/SDK"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../OpenFX/SDK"
   "${CMAKE_CURRENT_SOURCE_DIR}/../openfx"
   "${CMAKE_CURRENT_SOURCE_DIR}/../../../openfx")
@@ -63,15 +67,14 @@ barry_find_openfx_sdk(
 # Contents/<Win64|MacOS|Linux>/BarryShape.ofx.
 # ---------------------------------------------------------------------------
 if(NOT COMMAND barry_add_plugin)
-  set(_barry_plugin_helper "${CMAKE_CURRENT_SOURCE_DIR}/../../Shared/cmake/BarryPlugin.cmake")
-  if(NOT EXISTS "${_barry_plugin_helper}")
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../Shared/cmake/BarryPlugin.cmake")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../../Shared/cmake/BarryPlugin.cmake")
+  elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BarryPlugin.cmake")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/BarryPlugin.cmake")
+  else()
     message(FATAL_ERROR
-      "Shared/cmake/BarryPlugin.cmake not found relative to this plugin.\n"
-      "Build from the workspace root, or standalone within the DaVinciPlugins\n"
-      "workspace (Plugins/BarryShape next to Shared/ and OpenFX/).")
+      "BarryPlugin.cmake not found (looked in ../../Shared/cmake and ./cmake).")
   endif()
-  include("${_barry_plugin_helper}")
-  unset(_barry_plugin_helper)
 endif()
 
 barry_add_plugin(BarryShape
