@@ -126,3 +126,4 @@ will not appear until you quit and relaunch it.
 | `src/*.h` (Fill, Gradient, Rounding, Morph, MaskRow, …) | Pure maths, no OpenFX types — covered by `tests/` |
 | `resources/Info.plist.in` | Bundle `Info.plist` template |
 | `build-install.bat` | Windows one-click standalone build + install |
+| `CMakeLists.txt` | Thin wrapper: prefixed tests + SDK lookup + one `barry_add_plugin(BarryShape ...)` call (`Shared/cmake/BarryPlugin.cmake` defines the target and stages the bundle) |

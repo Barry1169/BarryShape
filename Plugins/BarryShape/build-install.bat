@@ -14,10 +14,10 @@ set "PROJ=%~dp0"
 rem Remove trailing backslash: a quoted path ending in \ escapes
 rem the closing quote, breaking cmake -S "%PROJ%".
 if "%PROJ:~-1%"=="\" set "PROJ=%PROJ:~0,-1%"
-set "BUNDLE_SRC=%PROJ%\build\bundle\BarryShape.ofx.bundle"
+set "BUNDLE_ROOT=%PROJ%\build\bundle"
+set "BUNDLE_SRC=%BUNDLE_ROOT%\BarryShape.ofx.bundle"
 
 if not defined OFX_PLUGIN_DIR set "OFX_PLUGIN_DIR=%CommonProgramFiles%\OFX\Plugins"
-set "DEST=%OFX_PLUGIN_DIR%\BarryShape.ofx.bundle"
 
 set "SDK_ARG="
 if defined OFX_SDK_DIR set "SDK_ARG=-DOFX_SDK_DIR=%OFX_SDK_DIR%"
@@ -56,17 +56,28 @@ if not exist "%BUNDLE_SRC%\Contents\Win64\BarryShape.ofx" (
     )
 )
 
-echo [4/5] Installing into "%DEST%"...
+echo [4/5] Installing into "%OFX_PLUGIN_DIR%"...
 if not exist "%OFX_PLUGIN_DIR%" mkdir "%OFX_PLUGIN_DIR%"
 if errorlevel 1 goto fail
-xcopy /E /I /Y "%BUNDLE_SRC%" "%DEST%" >nul
-if errorlevel 1 goto fail
+rem Install every staged bundle (standalone build: just BarryShape;
+rem workspace build: every enabled plugin).
+set "INSTALLED="
+for /d %%D in ("%BUNDLE_ROOT%\*.ofx.bundle") do (
+    echo     %%~nxD
+    xcopy /E /I /Y "%%D" "%OFX_PLUGIN_DIR%\%%~nxD" >nul
+    if errorlevel 1 goto fail
+    set "INSTALLED=1"
+)
+if not defined INSTALLED (
+    echo ERROR: no .ofx.bundle found under "%BUNDLE_ROOT%".
+    goto fail
+)
 
 echo [5/5] Clearing the old debug log...
 if exist "%TEMP%\BarryShape.log" del "%TEMP%\BarryShape.log"
 
 echo.
-echo DONE: built, staged and installed to "%DEST%".
+echo DONE: built, staged and installed to "%OFX_PLUGIN_DIR%".
 echo Restart DaVinci Resolve - it only scans OFX plugins at startup -
 echo then find BarryShape under Effects ^> OFX ^> BarryOFXPlugin.
 exit /b 0

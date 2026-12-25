@@ -18,6 +18,7 @@ set(BARRY_ENABLED_PLUGINS "BarryShape" CACHE STRING
 # Candidates: the workspace SDK folder first, then the legacy layout with an
 # "openfx" sibling folder next to this workspace.
 include("${CMAKE_CURRENT_SOURCE_DIR}/Shared/cmake/BarryOpenFXSDK.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/Shared/cmake/BarryPlugin.cmake")
 barry_find_openfx_sdk(
   "${CMAKE_CURRENT_SOURCE_DIR}/OpenFX/SDK"
   "${CMAKE_CURRENT_SOURCE_DIR}/../openfx")

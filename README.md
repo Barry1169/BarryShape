@@ -109,8 +109,12 @@ cmake --build build-barry --config Release
 1. Create `Plugins/<Name>/` following the BarryShape layout
    (`src/`, `resources/Info.plist.in`, `CMakeLists.txt`, `README.md`).
    The plugin `CMakeLists.txt` must work both standalone and via
-   `add_subdirectory()` — copy BarryShape's structure and use the shared
-   helper `Shared/cmake/BarryOpenFXSDK.cmake` for the SDK lookup.
+   `add_subdirectory()` — copy BarryShape's structure: SDK lookup via
+   `Shared/cmake/BarryOpenFXSDK.cmake`, the plugin target via one
+   `barry_add_plugin(<Name> VERSION 1.0.0 SOURCES ...)` call
+   (`Shared/cmake/BarryPlugin.cmake` — do not copy target/bundle logic
+   per plugin), and test targets prefixed with the plugin name
+   (`<Name><something>Test`) so they cannot collide in a workspace build.
 2. Enable it in workspace builds (nothing else changes):
 
    ```
@@ -126,6 +130,14 @@ cmake --build build-barry --config Release
 
 - BarryShape functionality is unchanged by this reorganization; only file
   locations and CMake wiring moved (`git mv`, history preserved).
+- Plugin target/bundle logic lives once in
+  `Shared/cmake/BarryPlugin.cmake` (`barry_add_plugin()`); per-plugin
+  `CMakeLists.txt` files stay short and cannot drift apart. The root
+  `build-install.bat` installs every staged bundle in `build/bundle/`,
+  so enabling a new plugin needs no script change.
 - No code lives in `Shared/include`/`Shared/src` yet — extract shared code
   there only when a second plugin needs it (see `Shared/README.md`).
+- In a workspace build, one broken plugin fails the overall build step;
+  build just one target (`cmake --build build --target BarryShape`),
+  drop it from `BARRY_ENABLED_PLUGINS`, or use its standalone build.
 - The OpenFX SDK and all build outputs/bundles are git-ignored.
