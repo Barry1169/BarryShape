@@ -1,8 +1,7 @@
 # DaVinciPlugins
 
 Workspace for Barry's DaVinci Resolve **OpenFX plugins**, sharing one
-OpenFX SDK. Currently implemented: **BarryShape**. Planned: **BarryStroke**,
-**BarryRemoveBg**.
+OpenFX SDK. Currently implemented: **BarryShape**.
 
 ```
 DaVinciPlugins/
@@ -15,7 +14,6 @@ DaVinciPlugins/
 |   +-- README.md
 |
 +-- Plugins/
-|   +-- BarryStroke/             planned (placeholder README only)
 |   +-- BarryShape/              implemented plugin
 |   |   +-- src/
 |   |   +-- resources/           Info.plist.in
@@ -23,7 +21,6 @@ DaVinciPlugins/
 |   |   +-- CMakeLists.txt       builds standalone and in the workspace
 |   |   +-- build-install.bat    standalone build + install
 |   |   +-- README.md
-|   +-- BarryRemoveBg/           planned (placeholder README only)
 |
 +-- Shared/
 |   +-- include/                 shared headers (empty for now)
@@ -130,8 +127,8 @@ shared OpenFX SDK, `Shared/cmake/` helpers (`barry_find_openfx_sdk`,
    ```
 
    (`BARRY_ENABLED_PLUGINS` in the root `CMakeLists.txt` defaults to
-   `BarryShape` only. BarryStroke/BarryRemoveBg are placeholder folders
-   until their plugins are written.)
+   `BarryShape` only; other plugins join by adding their folder under
+   `Plugins/` and enabling them here — see docs/ADDING-A-PLUGIN.md.)
 
 ## Notes / status
 
