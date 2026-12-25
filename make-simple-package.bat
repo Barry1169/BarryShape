@@ -1,50 +1,36 @@
 @echo off
 setlocal EnableDelayedExpansion
-rem Packages the single-folder BarryShape plugin for sharing.
-rem The package IS Plugins\BarryShape (self-contained: paste the OpenFX
-rem SDK into its SDK\ folder, double-click its build-install.bat).
-rem This script only zips that folder - excluding build output (build\)
-rem and any SDK already pasted in (SDK\ contents) - into
-rem Distribution\BarryShape.zip, ready to upload/share.
+rem Creates Distribution\BarryShape\ - ONE self-contained folder with
+rem just the BarryShape plugin (no workspace, no other plugins), ready
+rem to zip and share. A user only has to paste the OpenFX SDK into
+rem BarryShape\SDK\ and double-click build-install.bat.
 rem
 rem Usage:  make-simple-package.bat
-rem Output: Distribution\BarryShape.zip   (contains one BarryShape\ folder)
+rem Output: Distribution\BarryShape\   (zip that folder to publish it)
 
 set "PROJ=%~dp0"
 if "%PROJ:~-1%"=="\" set "PROJ=%PROJ:~0,-1%"
 set "SRC=%PROJ%\Plugins\BarryShape"
-set "OUTDIR=%PROJ%\Distribution"
-set "ZIP=%OUTDIR%\BarryShape.zip"
-set "STAGE=%TEMP%\BarryShapePkg"
+set "DST=%PROJ%\Distribution\BarryShape"
 
 if not exist "%SRC%\CMakeLists.txt" (
     echo ERROR: %SRC% not found. Run this from the DaVinciPlugins root.
     goto fail
 )
-if not exist "%OUTDIR%" mkdir "%OUTDIR%"
 
-echo Staging %SRC% ...
-if exist "%STAGE%" rmdir /S /Q "%STAGE%"
-mkdir "%STAGE%\BarryShape" 2>nul
-rem /XD build SDK : never zip build output or a pasted SDK (folders)
-rem /XF *.log     : never zip debug logs
-robocopy "%SRC%" "%STAGE%\BarryShape" /E /XD build SDK /XF *.log >nul
+echo Staging single-folder BarryShape package to Distribution\BarryShape ...
+if exist "%DST%" rmdir /S /Q "%DST%"
+rem /XD build SDK : never copy build output or a pasted SDK (folders)
+rem /XF *.log     : never copy debug logs
+robocopy "%SRC%" "%DST%" /E /XD build SDK /XF *.log >nul
 if errorlevel 8 goto fail
-mkdir "%STAGE%\BarryShape\SDK" 2>nul
-copy /Y "%SRC%\SDK\.gitkeep" "%STAGE%\BarryShape\SDK\.gitkeep" >nul
-copy /Y "%SRC%\SDK\README.md" "%STAGE%\BarryShape\SDK\README.md" >nul
-
-echo Zipping to %ZIP% ...
-if exist "%ZIP%" del "%ZIP%"
-powershell -NoProfile -Command "Compress-Archive -Path '%STAGE%\BarryShape' -DestinationPath '%ZIP%'"
-if errorlevel 1 goto fail
-rmdir /S /Q "%STAGE%"
+mkdir "%DST%\SDK" 2>nul
+copy /Y "%SRC%\SDK\.gitkeep" "%DST%\SDK\.gitkeep" >nul
+copy /Y "%SRC%\SDK\README.md" "%DST%\SDK\README.md" >nul
 
 echo.
-echo DONE: %ZIP%
-echo The package folder inside the zip is BarryShape\ - its home in
-echo this repo is Plugins\BarryShape.
-echo User steps:
+echo DONE: %DST%
+echo Zip that ONE folder and share it. User steps:
 echo   1. Unzip anywhere
 echo   2. Paste the OpenFX SDK into BarryShape\SDK\  (SDK\include\ofxImageEffect.h must exist)
 echo   3. Double-click BarryShape\build-install.bat
