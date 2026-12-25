@@ -50,6 +50,7 @@ static double gControllerOpacity = 90.0;                  // button bar opacity,
 static bool   gViewOriginValid = false;                   // viewer corner learned at current zoom?
 static double gViewOriginX = 0.0, gViewOriginY = 0.0;     // canonical coords of the viewer viewport's (0,0)
 static double gViewOriginPsX = 0.0, gViewOriginPsY = 0.0; // PixelScale when it was learned (zoom check)
+static double gViewAnchorX = 0.0, gViewAnchorY = 0.0;     // pen's canonical point then (zoom centre approx.)
 
 // What a drag grabbed (set on PenDown, used on PenMotion until PenUp).
 enum DragMode { DM_None, DM_Point, DM_Edge, DM_Move, DM_Resize, DM_Rotate };
@@ -254,6 +255,8 @@ static void cacheViewOrigin(OfxPropertySetHandle inArgs)
     gViewOriginY = pen[1] - vp[1] * ps[1];
     gViewOriginPsX = ps[0];
     gViewOriginPsY = ps[1];
+    gViewAnchorX = pen[0];
+    gViewAnchorY = pen[1];
     gViewOriginValid = true;
 }
 
@@ -286,16 +289,23 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx
     } else if (gControllerPos == 2) {   // above the shape (north), left-aligned
         x = b.x0;
         y = b.y1 + marginY;
-    } else if (gViewOriginValid && gViewOriginPsX > 0.0 &&
-               std::fabs(psx - gViewOriginPsX) / gViewOriginPsX < 0.02 &&
-               std::fabs(psy - gViewOriginPsY) / gViewOriginPsY < 0.02) {
-                                        // pinned to the viewer corner at this zoom
-        x = gViewOriginX + marginX;
-        y = gViewOriginY + marginY;
-    } else {                            // fallback (start-up, or just after a
-                                        // wheel zoom before the next click): the
-                                        // image's bottom-left corner, panel mostly
-                                        // outside to the left like the AI app panel
+    } else if (gViewOriginValid) {
+                                        // Pinned to the viewer corner. If the zoom
+                                        // changed since the corner was learned (mouse
+                                        // wheel, no pen event needed), extrapolate:
+                                        // zooming scales canonical->screen about the
+                                        // zoom centre (last pen point), so the corner
+                                        // moves to anchor-(anchor-origin)*(ps/psAtLearn).
+                                        // The next mouse move recalibrates exactly.
+        double ox = gViewOriginX, oy = gViewOriginY;
+        if (gViewOriginPsX > 0.0 && std::fabs(psx - gViewOriginPsX) / gViewOriginPsX >= 0.02)
+            ox = gViewAnchorX - (gViewAnchorX - gViewOriginX) * (psx / gViewOriginPsX);
+        if (gViewOriginPsY > 0.0 && std::fabs(psy - gViewOriginPsY) / gViewOriginPsY >= 0.02)
+            oy = gViewAnchorY - (gViewAnchorY - gViewOriginY) * (psy / gViewOriginPsY);
+        x = ox + marginX;
+        y = oy + marginY;
+    } else {                            // before the first pen event: straddle the
+                                        // image's bottom-left corner (AI app style)
         x = 56.0 * psx * S - panelW;
         y = -2.0 * psy;
     }
@@ -1198,6 +1208,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
 
     // ----------------------------------------------------------- PenMotion
     if (strcmp(action, kOfxInteractActionPenMotion) == 0) {
+        cacheViewOrigin(inArgs);
         if (gDragMode == DM_None && gDragIndex < 0)
             return kOfxStatReplyDefault;
 
