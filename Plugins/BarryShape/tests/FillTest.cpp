@@ -1,0 +1,73 @@
+// FillTest.cpp
+// Standalone check of compositeFill in Fill.h. No OpenFX, no Resolve.
+// NOTE: the original test file was committed as all zero bytes and had to be
+// rewritten from the header's documented behaviour. Build via CMake/CTest,
+// or: cl /EHsc /std:c++17 FillTest.cpp /Fe:FillTest.exe
+#include <cstdio>
+#include <cmath>
+#include "Fill.h"
+
+static int gFails = 0, gChecks = 0;
+static void check(const char *name, bool ok)
+{
+    ++gChecks;
+    if (!ok) { ++gFails; printf("FAIL %s\n", name); }
+}
+static bool near(float a, float b) { return std::fabs(a - b) < 1e-6f; }
+static bool pxNear(const float *p, float r, float g, float b, float a)
+{
+    return near(p[0], r) && near(p[1], g) && near(p[2], b) && near(p[3], a);
+}
+
+int main()
+{
+    const float src[4] = { 0.2f, 0.4f, 0.6f, 1.0f };       // opaque picture pixel
+    const float green[3] = { 0.0f, 1.0f, 0.0f };
+    float out[4];
+
+    // Full coverage over the picture: pure fill colour, opaque.
+    compositeFill(src, true, kFillSolid, 1.0f, 1.0f, green, out);
+    check("full cover over source = fill colour", pxNear(out, 0.0f, 1.0f, 0.0f, 1.0f));
+
+    // No coverage: picture unchanged.
+    compositeFill(src, true, kFillSolid, 0.0f, 1.0f, green, out);
+    check("zero cover keeps source", pxNear(out, 0.2f, 0.4f, 0.6f, 1.0f));
+
+    // Fill type None: picture unchanged even at full coverage.
+    compositeFill(src, true, kFillNone, 1.0f, 1.0f, green, out);
+    check("fill None keeps source", pxNear(out, 0.2f, 0.4f, 0.6f, 1.0f));
+
+    // Half coverage: halfway blend, alpha stays 1 over opaque.
+    compositeFill(src, true, kFillSolid, 0.5f, 1.0f, green, out);
+    check("half cover blends halfway", pxNear(out, 0.1f, 0.7f, 0.3f, 1.0f));
+
+    // Opacity scales the coverage.
+    compositeFill(src, true, kFillSolid, 1.0f, 0.5f, green, out);
+    check("opacity 0.5 = half cover", pxNear(out, 0.1f, 0.7f, 0.3f, 1.0f));
+
+    // Transparent background: premultiplied fill alone on transparent black.
+    compositeFill(src, false, kFillSolid, 1.0f, 1.0f, green, out);
+    check("transparent bg, full cover = premultiplied fill", pxNear(out, 0.0f, 1.0f, 0.0f, 1.0f));
+    compositeFill(src, false, kFillSolid, 0.5f, 1.0f, green, out);
+    check("transparent bg, half cover = half-premultiplied fill", pxNear(out, 0.0f, 0.5f, 0.0f, 0.5f));
+
+    // Over a transparent source pixel the result alpha is the coverage itself.
+    const float clear[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    compositeFill(clear, true, kFillSolid, 0.25f, 1.0f, green, out);
+    check("over transparent source: alpha = cover", pxNear(out, 0.0f, 0.25f, 0.0f, 0.25f));
+
+    // Coverage/opacity outside 0..1 are clamped, not extrapolated.
+    compositeFill(src, true, kFillSolid, 2.0f, 1.0f, green, out);
+    check("coverage > 1 clamped", pxNear(out, 0.0f, 1.0f, 0.0f, 1.0f));
+    compositeFill(src, true, kFillSolid, 1.0f, -1.0f, green, out);
+    check("opacity < 0 clamped", pxNear(out, 0.2f, 0.4f, 0.6f, 1.0f));
+
+    // In-place use (out == src), as the render loop does.
+    float buf[4] = { 0.2f, 0.4f, 0.6f, 1.0f };
+    compositeFill(buf, true, kFillSolid, 1.0f, 1.0f, green, buf);
+    check("in-place composite", pxNear(buf, 0.0f, 1.0f, 0.0f, 1.0f));
+
+    printf("%d checks, %d failures\n", gChecks, gFails);
+    printf(gFails == 0 ? "ALL PASSED\n" : "SOME FAILED\n");
+    return gFails == 0 ? 0 : 1;
+}

@@ -27,6 +27,8 @@ struct FrameParams {
     double offX       = 0.0;            // percent of frame width
     double offY       = 0.0;            // percent of frame height
     double scalePct   = 100.0;
+    double widthPct   = 100.0;          // extra horizontal scale, percent (100 = unchanged)
+    double heightPct  = 100.0;          // extra vertical scale, percent (100 = unchanged)
     double rotDeg     = 0.0;
     double cornerPct  = 0.0;            // percent of frame height
     double cornerSmooth = 0.0;          // percent: 0 = circular arcs, 100 = the smoothest corner

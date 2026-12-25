@@ -54,6 +54,8 @@ FrameParams readFrameParams(OfxParamSetHandle ps, double t)
     getDouble(ps, "offsetX",       t, p.offX);
     getDouble(ps, "offsetY",       t, p.offY);
     getDouble(ps, "shapeScale",    t, p.scalePct);
+    getDouble(ps, "shapeWidth",    t, p.widthPct);
+    getDouble(ps, "shapeHeight",   t, p.heightPct);
     getDouble(ps, "shapeRotation", t, p.rotDeg);
     getDouble(ps, "cornerRadius",  t, p.cornerPct);
     getDouble(ps, "cornerSmoothing", t, p.cornerSmooth);

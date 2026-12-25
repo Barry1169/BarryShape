@@ -5,6 +5,12 @@
 #include <vector>
 #include "Host.h"
 
+// Frame size in canonical units at a time: ProjectExtent first, then the Source
+// (then Output) clip's region of definition. Some hosts (Resolve included) leave
+// ProjectExtent at (0,0); trusting only it made every shape silently vanish.
+// Returns false when no positive size could be found anywhere.
+bool frameExtent(OfxImageEffectHandle effect, double time, double ext[2]);
+
 // Parse "order" and read each point slot at the given time. Points come back as FRACTIONS of the frame.
 // Returns false when "order" is empty. slotsOut (optional) gets the slot number of each point.
 bool readSlotPoints(OfxParamSetHandle paramSet, double time, std::vector<OfxPointD> &out,

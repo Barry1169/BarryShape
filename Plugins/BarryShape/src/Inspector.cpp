@@ -59,9 +59,14 @@ void defineRGB(OfxParamSetHandle ps, const char *name, const char *label, double
                const char *parent = nullptr, bool secret = false)
 {
     OfxPropertySetHandle p = defineBase(ps, kOfxParamTypeRGB, name, label, parent, secret);
-    gPropHost->propSetDouble(p, kOfxParamPropDefault, 0, r);
-    gPropHost->propSetDouble(p, kOfxParamPropDefault, 1, g);
-    gPropHost->propSetDouble(p, kOfxParamPropDefault, 2, b);
+    const double def[3] = { r, g, b };
+    for (int d = 0; d < 3; ++d) {
+        gPropHost->propSetDouble(p, kOfxParamPropDefault, d, def[d]);
+        gPropHost->propSetDouble(p, kOfxParamPropMin, d, 0.0);
+        gPropHost->propSetDouble(p, kOfxParamPropMax, d, 1.0);
+        gPropHost->propSetDouble(p, kOfxParamPropDisplayMin, d, 0.0);
+        gPropHost->propSetDouble(p, kOfxParamPropDisplayMax, d, 1.0);
+    }
 }
 
 void defineButton(OfxParamSetHandle ps, const char *name, const char *label,
@@ -162,7 +167,7 @@ void applyVisibility(OfxParamSetHandle paramSet, const std::vector<int> &slots)
     // One row per two point slots: shown only if Custom corners is on and one of its two points is in the outline.
     for (int k = 0; k < kMaxPts / 2; ++k) {
         char nm[16];
-        sprintf_s(nm, sizeof(nm), "crp%d", k);
+        snprintf(nm, sizeof(nm), "crp%d", k);
         setParamHidden(paramSet, nm, !(s.perCorner && (s.used[2 * k] || s.used[2 * k + 1])));
     }
 }
@@ -198,6 +203,9 @@ void syncVisibility(OfxParamSetHandle paramSet, const void *instKey, const std::
 // ---------------------------------------------------------------------------
 OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*inArgs*/)
 {
+    if (!gEffectHost || !gPropHost || !gParamHost)
+        return kOfxStatErrMissingHostFeature;
+
     OfxPropertySetHandle clipProps;
 
     // The output clip: we produce RGBA.
@@ -248,8 +256,8 @@ OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*
     defineGroup(ps, "radiiGroup", "Custom corner radii", 0, true);
     for (int k = 0; k < kMaxPts / 2; ++k) {
         char nm[16], lb[48];
-        sprintf_s(nm, sizeof(nm), "crp%d", k);
-        sprintf_s(lb, sizeof(lb), "Radius points %d & %d (%%)", 2 * k + 1, 2 * k + 2);
+        snprintf(nm, sizeof(nm), "crp%d", k);
+        snprintf(lb, sizeof(lb), "Radius points %d & %d (%%)", 2 * k + 1, 2 * k + 2);
         OfxPropertySetHandle rp = defineBase(ps, kOfxParamTypeDouble2D, nm, lb, "radiiGroup", true);
         gPropHost->propSetString(rp, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypePlain);
         for (int d = 0; d < 2; ++d) {
@@ -267,18 +275,26 @@ OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*
     defineDouble(ps, "offsetX",       "Offset X (%)",  0.0, -1000.0, 1000.0, -100.0, 100.0, "transformGroup");
     defineDouble(ps, "offsetY",       "Offset Y (%)",  0.0, -1000.0, 1000.0, -100.0, 100.0, "transformGroup");
     defineDouble(ps, "shapeScale",    "Scale (%)",   100.0,    1.0, 1000.0,   10.0, 300.0, "transformGroup");
+    defineDouble(ps, "shapeWidth",    "Width (%)",   100.0,    1.0, 1000.0,   10.0, 300.0, "transformGroup");
+    defineDouble(ps, "shapeHeight",   "Height (%)",  100.0,    1.0, 1000.0,   10.0, 300.0, "transformGroup");
     defineDouble(ps, "shapeRotation", "Rotation (deg)", 0.0, -3600.0, 3600.0, -180.0, 180.0, "transformGroup");
 
     // ---- Points ---------------------------------------------------------
     defineGroup(ps, "pointsGroup", "Points (advanced)", 0);
     for (int i = 0; i < kMaxPts; ++i) {
         char nm[16], lb[24];
-        sprintf_s(nm, sizeof(nm), "pt%d", i);
-        sprintf_s(lb, sizeof(lb), "Point %d", i);
+        snprintf(nm, sizeof(nm), "pt%d", i);
+        snprintf(lb, sizeof(lb), "Point %d", i);
         OfxPropertySetHandle sp = defineBase(ps, kOfxParamTypeDouble2D, nm, lb, "pointsGroup", false);
         gPropHost->propSetString(sp, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypePlain);
-        gPropHost->propSetDouble(sp, kOfxParamPropDefault, 0, 0.5);
-        gPropHost->propSetDouble(sp, kOfxParamPropDefault, 1, 0.5);
+        for (int d = 0; d < 2; ++d) {
+            gPropHost->propSetDouble(sp, kOfxParamPropDefault, d, 0.5);
+            // Points are fractions of the frame; allow dragging a little outside it.
+            gPropHost->propSetDouble(sp, kOfxParamPropMin, d, -1.0);
+            gPropHost->propSetDouble(sp, kOfxParamPropMax, d, 2.0);
+            gPropHost->propSetDouble(sp, kOfxParamPropDisplayMin, d, 0.0);
+            gPropHost->propSetDouble(sp, kOfxParamPropDisplayMax, d, 1.0);
+        }
     }
 
     // Auto Key: on = overlay edits write a keyframe at the current frame, off = one constant.
@@ -287,6 +303,22 @@ OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*
 
     // Transparent background: on = the shape alone on transparent. Off = the shape is drawn over the clip.
     defineBool(ps, "bgTransparent", "Transparent background", 0);
+
+    // ---- Viewer controls --------------------------------------------------
+    // Everything about the on-screen controller: the three mode toggles are
+    // also the buttons on the little bar in the viewer (bottom-left by
+    // default), and the sliders below adjust that bar itself. See Overlay.cpp.
+    // Edge edit mode: on = dragging near an edge in the viewer moves that whole
+    // edge. Off = holding Ctrl while dragging does the same thing temporarily.
+    defineGroup(ps, "viewerGroup", "Viewer controls", 0);
+    defineBool(ps, "edgeEditMode", "Edge edit mode", 0, "viewerGroup");
+    defineBool(ps, "lockProportions", "Lock proportions while resizing", 0, "viewerGroup");
+    defineBool(ps, "showHandles", "Show viewer handles", 1, "viewerGroup");
+    defineBool(ps, "controllerLabels", "Show button names", 1, "viewerGroup");
+    defineDouble(ps, "controllerSize", "Controller size (%)", 100.0, 50.0, 200.0, 50.0, 150.0, "viewerGroup");
+    defineChoice(ps, "controllerPos", "Controller position",
+                 { "Bottom left", "Below shape", "Above shape" }, 0, false, "viewerGroup");
+    defineDouble(ps, "controllerOpacity", "Controller opacity (%)", 90.0, 20.0, 100.0, 20.0, 100.0, "viewerGroup");
 
     // ---- Hidden: the overlay manages these ------------------------------
     // Order: which slots make the outline, in order, for example "0,1,2".

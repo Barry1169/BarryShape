@@ -45,9 +45,24 @@ static OfxStatus onLoad(void)
     return kOfxStatOK;
 }
 
+// Fetch the suites if Load has not run yet (a host may scan with Describe
+// first). Returns false when the host simply does not offer what we need.
+static bool ensureSuites(void)
+{
+    if (gEffectHost && gPropHost && gParamHost)
+        return true;
+    if (!gHost)
+        return false;
+    (void) onLoad();
+    return gEffectHost && gPropHost && gParamHost;
+}
+
 // Describe stage 1: what the plugin is. Runs once.
 static OfxStatus describe(OfxImageEffectHandle effect)
 {
+    if (!ensureSuites())
+        return kOfxStatErrMissingHostFeature;
+
     OfxPropertySetHandle effectProps;
     gEffectHost->getPropertySet(effect, &effectProps);
 
@@ -64,6 +79,11 @@ static OfxStatus describe(OfxImageEffectHandle effect)
     gPropHost->propSetString(effectProps, kOfxImageEffectPropSupportedPixelDepths, 2, kOfxBitDepthByte);
 
     gPropHost->propSetInt(effectProps, kOfxImageEffectPropSupportsMultipleClipDepths, 0, 0);
+
+    // Render honours RenderScale and renders any RenderWindow subset, so say so:
+    // hosts may otherwise substitute their own defaults in DescribeInContext.
+    gPropHost->propSetInt(effectProps, kOfxImageEffectPropSupportsMultiResolution, 0, 1);
+    gPropHost->propSetInt(effectProps, kOfxImageEffectPropSupportsTiles, 0, 1);
 
     // Ask the host to show an overlay. V2 means we draw with the DrawSuite.
     gPropHost->propSetPointer(effectProps, kOfxImageEffectPluginPropOverlayInteractV2, 0, (void *) overlayMainV2);
@@ -96,7 +116,7 @@ static OfxStatus onInstanceChanged(OfxImageEffectHandle effect, OfxPropertySetHa
             gParamHost->paramGetValue(dh, &done);
         const int keys = shapeKeyCount(ps);
         char kl[96];
-        sprintf_s(kl, sizeof(kl), "shapeKind event: kind %d, last loaded %d, keys %d", kind, done, keys);
+        snprintf(kl, sizeof(kl), "shapeKind event: kind %d, last loaded %d, keys %d", kind, done, keys);
         logLine(kl);
 
         if (kind == 0) {
@@ -182,6 +202,11 @@ static OfxStatus pluginMain(const char *action, const void *handle,
             return onLoad();
         if (strcmp(action, kOfxActionDescribe) == 0)
             return describe(effect);
+        // Everything below dereferences the suites; make sure they were fetched.
+        if ((strcmp(action, kOfxImageEffectActionDescribeInContext) == 0 ||
+             strcmp(action, kOfxImageEffectActionRender) == 0 ||
+             strcmp(action, kOfxActionInstanceChanged) == 0) && !ensureSuites())
+            return kOfxStatErrMissingHostFeature;
         if (strcmp(action, kOfxImageEffectActionDescribeInContext) == 0)
             return describeInContext(effect, inArgs);
         if (strcmp(action, kOfxActionCreateInstance) == 0) {

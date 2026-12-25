@@ -1,0 +1,71 @@
+// GradientTest.cpp
+// Standalone check of the linear gradient maths in Gradient.h (the radial /
+// angular / diamond kinds are covered by GradientKindsTest.cpp). No OpenFX.
+// NOTE: the original test file was committed as all zero bytes and had to be
+// rewritten from the header's documented behaviour. Build via CMake/CTest.
+#include <cstdio>
+#include <cmath>
+#include <vector>
+#include "Gradient.h"
+
+struct Pt { double x, y; };
+
+static int gFails = 0, gChecks = 0;
+static void check(const char *name, bool ok)
+{
+    ++gChecks;
+    if (!ok) { ++gFails; printf("FAIL %s\n", name); }
+}
+static bool near(double a, double b, double eps = 1e-9) { return std::fabs(a - b) < eps; }
+
+int main()
+{
+    // Rectangle 0..2 in x, 0..1 in y.
+    const std::vector<Pt> rect = { {0,0}, {2,0}, {2,1}, {0,1} };
+
+    // Angle 0: left to right.
+    LinearGrad g;
+    prepareLinear(rect, 0.0, g);
+    check("dir 0deg = +x", near(g.dx, 1.0) && near(g.dy, 0.0));
+    check("t at left edge = 0", near(linearT(g, 0.0, 0.5), 0.0));
+    check("t at right edge = 1", near(linearT(g, 2.0, 0.5), 1.0));
+    check("t at centre = 0.5", near(linearT(g, 1.0, 0.5), 0.5));
+    check("t does not depend on y at 0deg", near(linearT(g, 1.0, 0.0), linearT(g, 1.0, 1.0)));
+    check("t clamped below 0", near(linearT(g, -5.0, 0.5), 0.0));
+    check("t clamped above 1", near(linearT(g, 9.0, 0.5), 1.0));
+
+    // Angle 90: bottom to top.
+    prepareLinear(rect, 90.0, g);
+    check("t at bottom = 0 (90deg)", near(linearT(g, 1.0, 0.0), 0.0));
+    check("t at top = 1 (90deg)", near(linearT(g, 1.0, 1.0), 1.0));
+
+    // Angle 180 flips the ramp.
+    prepareLinear(rect, 180.0, g);
+    check("t at left edge = 1 (180deg)", near(linearT(g, 0.0, 0.0), 1.0));
+    check("t at right edge = 0 (180deg)", near(linearT(g, 2.0, 0.0), 0.0));
+
+    // A shape with no extent along the direction: invRange 0, t stays 0.
+    const std::vector<Pt> dot = { {1,1} };
+    prepareLinear(dot, 30.0, g);
+    check("single point: invRange 0", near(g.invRange, 0.0));
+    check("single point: t = 0 everywhere", near(linearT(g, 5.0, 5.0), 0.0));
+
+    // Empty shape: safe, t = 0.
+    prepareLinear(std::vector<Pt>(), 0.0, g);
+    check("empty shape: t = 0", near(linearT(g, 1.0, 1.0), 0.0));
+
+    // mixColor endpoints and midpoint.
+    const float c0[3] = { 0.0f, 0.0f, 0.0f };
+    const float c1[3] = { 1.0f, 0.5f, 0.0f };
+    float out[3];
+    mixColor(c0, c1, 0.0f, out);
+    check("mix t=0 = c0", near(out[0], 0.0) && near(out[1], 0.0) && near(out[2], 0.0));
+    mixColor(c0, c1, 1.0f, out);
+    check("mix t=1 = c1", near(out[0], 1.0) && near(out[1], 0.5) && near(out[2], 0.0));
+    mixColor(c0, c1, 0.5f, out);
+    check("mix t=0.5 = halfway", near(out[0], 0.5) && near(out[1], 0.25) && near(out[2], 0.0));
+
+    printf("%d checks, %d failures\n", gChecks, gFails);
+    printf(gFails == 0 ? "ALL PASSED\n" : "SOME FAILED\n");
+    return gFails == 0 ? 0 : 1;
+}
