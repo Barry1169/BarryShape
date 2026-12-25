@@ -39,6 +39,7 @@ static double gWidthPct = 100.0, gHeightPct = 100.0;      // Width / Height slid
 static double gCenX = 0.0, gCenY = 0.0;                   // frame center the transform scales around
 static double gFrameExt[2] = { 0.0, 0.0 };                // frame size, canonical units (0 = unknown)
 static double gRotCos = 1.0, gRotSin = 0.0;               // shape rotation
+static double gRotDeg = 0.0;                              // shape rotation, degrees (for the rotate drag)
 static bool   gEdgeEditMode = false;                      // "Edge edit mode" Inspector checkbox
 static bool   gShowHandles = true;                        // bounding-box guides in the viewer
 static bool   gLockProp = false;                          // corner drags keep proportions
@@ -48,7 +49,7 @@ static int    gControllerPos = 0;                         // 0 bottom-left of vi
 static double gControllerOpacity = 90.0;                  // button bar opacity, percent
 
 // What a drag grabbed (set on PenDown, used on PenMotion until PenUp).
-enum DragMode { DM_None, DM_Point, DM_Edge, DM_Move, DM_Resize };
+enum DragMode { DM_None, DM_Point, DM_Edge, DM_Move, DM_Resize, DM_Rotate };
 static DragMode gDragMode = DM_None;
 static int    gDragEdge = -1;                              // segment index for DM_Edge (point i -> next point)
 static OfxPointD gDragStartShape = { 0.0, 0.0 };           // PenDown position, shape space
@@ -60,6 +61,8 @@ static double gDragScaleX0 = 1.0, gDragScaleY0 = 1.0;      // total x/y scale at
 static OfxPointD gDragHandlePt = { 0.0, 0.0 };             // resize handle grabbed, shape space
 static OfxPointD gDragOppPt = { 0.0, 0.0 };                // opposite handle, shape space (stays fixed)
 static bool   gDragMoveX = false, gDragMoveY = false;      // resize axes for DM_Resize
+static double gDragRotDeg0 = 0.0;                          // shapeRotation at PenDown (DM_Rotate)
+static OfxPointD gDragCenterDisp = { 0.0, 0.0 };           // rotation pivot on screen (frame centre, display space)
 
 // Keyboard modifiers. Windows-only on purpose (Alt-delete, Ctrl edge drag,
 // Shift-proportional resize); elsewhere they simply read as not held.
@@ -121,6 +124,20 @@ static BBox bboxOf(const std::vector<OfxPointD> &pts)
     }
     b.valid = true;
     return b;
+}
+
+// Rotation handle position (display space): a short stem above the
+// top-middle box handle, pointing away from the box centre - like the
+// rotate handle on Resolve's own transform controller.
+static OfxPointD rotationHandleDisplay(const OfxPointD &centerDisp, const OfxPointD &topMidDisp, double avgPs)
+{
+    double dx = topMidDisp.x - centerDisp.x;
+    double dy = topMidDisp.y - centerDisp.y;
+    double len = std::sqrt(dx * dx + dy * dy);
+    double ux = 0.0, uy = 1.0;
+    if (len > 1e-9) { ux = dx / len; uy = dy / len; }
+    double stem = 30.0 * avgPs;
+    return OfxPointD{ topMidDisp.x + ux * stem, topMidDisp.y + uy * stem };
 }
 
 // Snapshot everything a drag needs. Called on PenDown when a resize/move/
@@ -210,13 +227,13 @@ static void setBoolParamValue(OfxParamSetHandle ps, const char *name, double tim
 // One small on-screen control button, in display (screen-trivial) space.
 struct OverlayRect { double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0; };
 
-// The 3-button bar (edge mode / lock proportions / show guides) as a small
-// vertical panel. Default anchor: bottom-left of the viewer; the Inspector's
-// Controller position can move it below/above the shape instead. Buttons are
-// stacked top-to-bottom in array order (display Y is up). pts are
-// DISPLAY-space points (only needed for the shape-relative anchors).
+// The control-box panel: a 3x2 grid of black buttons (like the AI
+// Background Remover panel), anchored bottom-left of the viewer by
+// default; Controller position can move it below/above the shape.
+// Rows top-to-bottom: EDGE LOCK GUIDES / LABELS RESET CENTER.
+// pts are DISPLAY-space points (only needed for shape-relative anchors).
 static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx, double psy,
-                               OverlayRect out[3], OverlayRect *panelOut)
+                               OverlayRect out[6], OverlayRect *panelOut)
 {
     if (dispPts.empty() || psx <= 0.0 || psy <= 0.0)
         return false;
@@ -224,12 +241,12 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx
     if (!b.valid)
         return false;
     const double S = std::max(50.0, std::min(200.0, gControllerSize)) / 100.0;
-    const double bw = (gControllerLabels ? 108.0 : 36.0) * psx * S;
+    const double bw = (gControllerLabels ? 82.0 : 34.0) * psx * S;
     const double bh = 24.0 * psy * S;
-    const double gap = 6.0 * psy * S;
+    const double gapX = 4.0 * psx * S, gapY = 4.0 * psy * S;
     const double padX = 6.0 * psx * S, padY = 6.0 * psy * S;
-    const double panelW = bw + 2.0 * padX;
-    const double panelH = 3.0 * bh + 2.0 * gap + 2.0 * padY;
+    const double panelW = 3.0 * bw + 2.0 * gapX + 2.0 * padX;
+    const double panelH = 2.0 * bh + gapY + 2.0 * padY;
     const double marginX = 10.0 * psx, marginY = 10.0 * psy;
 
     double x = marginX, y = marginY;
@@ -257,12 +274,12 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx
         panelOut->x0 = x; panelOut->y0 = y;
         panelOut->x1 = x + panelW; panelOut->y1 = y + panelH;
     }
-    for (int i = 0; i < 3; ++i) {
-        double by = y + panelH - padY - (double) (i + 1) * bh - i * gap;   // row 0 on top
-        out[i].x0 = x + padX;
+    for (int i = 0; i < 6; ++i) {
+        int col = i % 3, row = i / 3;   // row 0 = top row (display Y is up)
+        out[i].x0 = x + padX + col * (bw + gapX);
         out[i].x1 = out[i].x0 + bw;
-        out[i].y0 = by;
-        out[i].y1 = by + bh;
+        out[i].y1 = y + panelH - padY - row * (bh + gapY);
+        out[i].y0 = out[i].y1 - bh;
     }
     return true;
 }
@@ -283,8 +300,14 @@ static void drawTinyText(OfxDrawContextHandle ctx, const char *text, double cx, 
         { 5, 5, 5, 5, 7 },   // U
         { 7, 2, 2, 2, 7 },   // I
         { 3, 4, 2, 1, 6 },   // S
+        { 2, 5, 7, 5, 5 },   // A
+        { 6, 5, 6, 5, 6 },   // B
+        { 7, 4, 6, 4, 4 },   // F
+        { 5, 7, 7, 5, 5 },   // N
+        { 6, 5, 6, 5, 5 },   // R
+        { 7, 2, 2, 2, 2 },   // T
     };
-    static const char letters[] = "EDGLOCKUIS";
+    static const char letters[] = "EDGLOCKUISABFNRT";
     int len = (int) std::strlen(text);
     if (len <= 0 || px <= 0.0)
         return;
@@ -311,94 +334,130 @@ static void drawTinyText(OfxDrawContextHandle ctx, const char *text, double cx, 
     }
 }
 
-// Draw the colourful button panel: dark backdrop, one pill button per mode
-// (pink Edge, orange Lock, cyan Guides). Active = saturated fill + white
-// icon/name; inactive = dark fill with the colour as icon/name/border.
-// Button 0 = edge-edit mode, 1 = lock proportions, 2 = show/hide guides.
-static void drawOverlayButtons(OfxDrawContextHandle ctx, const OverlayRect r[3], const OverlayRect *panel)
+// Draw the control box: black panel, gray borders, one button per action
+// in a 3x2 grid (EDGE / LOCK / GUIDES / LABELS / RESET / CENTER), styled
+// like the AI Background Remover panel. Toggle buttons show their state
+// in the label (ON/OFF): ON = coloured text/border (pink, orange, cyan,
+// green), OFF = light gray text on black. RESET/CENTER are momentary
+// actions with white text.
+static void drawOverlayButtons(OfxDrawContextHandle ctx, const OverlayRect r[6], const OverlayRect *panel)
 {
-    const bool active[3] = { gEdgeEditMode, gLockProp, gShowHandles };
-    static const char *names[3] = { "EDGE", "LOCK", "GUIDES" };
-    static const OfxRGBAColourF btnCol[3] = {
+    const bool on[6] = { gEdgeEditMode, gLockProp, gShowHandles, gControllerLabels, false, false };
+    static const char *baseNames[6] = { "EDGE", "LOCK", "GUIDES", "LABELS", "RESET", "CENTER" };
+    static const OfxRGBAColourF btnCol[6] = {
         { 0.95f, 0.30f, 0.65f, 1.0f },   // pink: edge
         { 1.00f, 0.55f, 0.05f, 1.0f },   // orange: lock
         { 0.00f, 0.80f, 0.95f, 1.0f },   // cyan: guides
+        { 0.35f, 0.95f, 0.45f, 1.0f },   // green: labels
+        { 0.92f, 0.92f, 0.94f, 1.0f },   // white: reset (action)
+        { 0.92f, 0.92f, 0.94f, 1.0f },   // white: center (action)
     };
-    OfxRGBAColourF white = { 1.0f, 1.0f, 1.0f, 1.0f };
     const float op = (float) std::max(0.2, std::min(1.0, gControllerOpacity / 100.0));
+    OfxRGBAColourF grayText = { 0.78f, 0.80f, 0.84f, 1.0f };
+    OfxRGBAColourF grayEdge = { 0.55f, 0.57f, 0.62f, 1.0f };
 
     if (panel) {
-        OfxRGBAColourF panelCol = { 0.05f, 0.06f, 0.08f, 0.78f * op };
+        OfxRGBAColourF panelCol = { 0.04f, 0.04f, 0.05f, 0.92f * op };
         OfxPointD pc[2] = { { panel->x0, panel->y0 }, { panel->x1, panel->y1 } };
         gDrawHost->setColour(ctx, &panelCol);
         gDrawHost->draw(ctx, kOfxDrawPrimitiveRectangle, pc, 2);
         OfxPointD pb[4] = { { panel->x0, panel->y0 }, { panel->x1, panel->y0 },
                             { panel->x1, panel->y1 }, { panel->x0, panel->y1 } };
-        OfxRGBAColourF frameCol = { 0.55f, 0.58f, 0.65f, 0.9f * op };
-        gDrawHost->setColour(ctx, &frameCol);
+        gDrawHost->setColour(ctx, &grayEdge);
         gDrawHost->setLineWidth(ctx, 1.0f);
         gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, pb, 4);
     }
 
-    for (int i = 0; i < 3; ++i) {
-        OfxRGBAColourF bg = btnCol[i];
-        if (!active[i]) {
-            bg.r = 0.07f; bg.g = 0.08f; bg.b = 0.11f; bg.a = 0.88f * op;
-        } else {
-            bg.a = op;
-        }
+    for (int i = 0; i < 6; ++i) {
+        OfxRGBAColourF bg = { 0.07f, 0.07f, 0.08f, 0.96f * op };
         OfxPointD corners[2] = { { r[i].x0, r[i].y0 }, { r[i].x1, r[i].y1 } };
         gDrawHost->setColour(ctx, &bg);
         gDrawHost->draw(ctx, kOfxDrawPrimitiveRectangle, corners, 2);
 
-        OfxRGBAColourF tint = btnCol[i];
-        tint.a = op;
+        OfxRGBAColourF edgeCol = (i < 4 && on[i]) ? btnCol[i] : grayEdge;
+        edgeCol.a = op;
         OfxPointD border[4] = { { r[i].x0, r[i].y0 }, { r[i].x1, r[i].y0 },
                                 { r[i].x1, r[i].y1 }, { r[i].x0, r[i].y1 } };
-        gDrawHost->setColour(ctx, &tint);
-        gDrawHost->setLineWidth(ctx, 1.5f);
+        gDrawHost->setColour(ctx, &edgeCol);
+        gDrawHost->setLineWidth(ctx, 1.0f);
         gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, border, 4);
 
         double cy = (r[i].y0 + r[i].y1) * 0.5;
         double bh = r[i].y1 - r[i].y0;
         double cx = (r[i].x0 + r[i].x1) * 0.5;
-        double iconCx = gControllerLabels ? r[i].x0 + bh * 0.65 : cx;
-        OfxRGBAColourF ink = active[i] ? white : btnCol[i];
+        double iconCx = gControllerLabels ? r[i].x0 + bh * 0.62 : cx;
+        OfxRGBAColourF ink = (i < 4) ? (on[i] ? btnCol[i] : grayText) : btnCol[i];
+        ink.a = op;
         gDrawHost->setColour(ctx, &ink);
         gDrawHost->setLineWidth(ctx, 1.5f);
         if (i == 0) {                                   // diamond (edge)
             double hw = bh * 0.34, hh = bh * 0.32;
             OfxPointD d[4] = { { iconCx, cy - hh }, { iconCx + hw, cy }, { iconCx, cy + hh }, { iconCx - hw, cy } };
             gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, d, 4);
-        } else if (i == 1) {                            // two overlapping squares (lock aspect)
-            double s = bh * 0.20, ox = bh * 0.20;
+        } else if (i == 1) {                            // two overlapping squares (lock)
+            double s2 = bh * 0.20, ox = bh * 0.20;
             for (int k = -1; k <= 1; k += 2) {
                 double ccx = iconCx + k * ox;
-                OfxPointD sq[4] = { { ccx - s, cy - s }, { ccx + s, cy - s },
-                                    { ccx + s, cy + s }, { ccx - s, cy + s } };
+                OfxPointD sq[4] = { { ccx - s2, cy - s2 }, { ccx + s2, cy - s2 },
+                                    { ccx + s2, cy + s2 }, { ccx - s2, cy + s2 } };
                 gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, sq, 4);
             }
-        } else {                                        // eye (guides)
+        } else if (i == 2) {                            // eye (guides)
             double hw = bh * 0.38, hh = bh * 0.24;
             OfxPointD d[4] = { { iconCx - hw, cy }, { iconCx, cy - hh }, { iconCx + hw, cy }, { iconCx, cy + hh } };
             gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, d, 4);
-            double s = bh * 0.08;
-            OfxPointD dot[4] = { { iconCx - s, cy - s }, { iconCx + s, cy - s },
-                                 { iconCx + s, cy + s }, { iconCx - s, cy + s } };
+            double s2 = bh * 0.08;
+            OfxPointD dot[4] = { { iconCx - s2, cy - s2 }, { iconCx + s2, cy - s2 },
+                                 { iconCx + s2, cy + s2 }, { iconCx - s2, cy + s2 } };
             gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, dot, 4);
+        } else if (i == 3) {                            // "Aa"-ish tag (labels): small tag rect + dot
+            double hw = bh * 0.34, hh = bh * 0.24;
+            OfxPointD tag[4] = { { iconCx - hw, cy - hh }, { iconCx + hw, cy - hh },
+                                 { iconCx + hw, cy + hh }, { iconCx - hw, cy + hh } };
+            gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, tag, 4);
+            OfxPointD ln[2] = { { iconCx - hw * 0.55, cy }, { iconCx + hw * 0.55, cy } };
+            gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, ln, 2);
+        } else if (i == 4) {                            // circular arrow (reset)
+            OfxPointD arc[8];
+            for (int k = 0; k < 8; ++k) {
+                double ang = (k / 8.0) * 3.14159265358979323846 * 1.5 + 0.4;
+                arc[k].x = iconCx + bh * 0.30 * std::cos(ang);
+                arc[k].y = cy + bh * 0.30 * std::sin(ang);
+            }
+            gDrawHost->draw(ctx, kOfxDrawPrimitiveLineStrip, arc, 8);
+            OfxPointD tip = arc[7];
+            OfxPointD ah[2] = { { tip.x - bh * 0.22, tip.y }, { tip.x + bh * 0.10, tip.y + bh * 0.10 } };
+            gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, ah, 2);
+        } else {                                        // crosshair (center)
+            double rr = bh * 0.28;
+            OfxPointD circ[8];
+            for (int k = 0; k < 8; ++k) {
+                double ang = k * 3.14159265358979323846 / 4.0;
+                circ[k].x = iconCx + rr * std::cos(ang);
+                circ[k].y = cy + rr * std::sin(ang);
+            }
+            gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, circ, 8);
+            OfxPointD cross[4] = { { iconCx - rr * 1.5, cy }, { iconCx + rr * 1.5, cy },
+                                   { iconCx, cy - rr * 1.5 }, { iconCx, cy + rr * 1.5 } };
+            gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, cross, 4);
         }
 
-        // The button's name, written next to its icon.
+        // Name (+ ON/OFF state for toggles), written next to the icon.
         if (gControllerLabels) {
-            double textCx = (r[i].x0 + bh * 1.3 + r[i].x1) * 0.5;
+            char label[24];
+            if (i < 4)
+                snprintf(label, sizeof(label), "%s %s", baseNames[i], on[i] ? "ON" : "OFF");
+            else
+                snprintf(label, sizeof(label), "%s", baseNames[i]);
+            double textCx = (r[i].x0 + bh * 1.25 + r[i].x1) * 0.5;
             OfxPointD tp{ textCx, cy };
             gDrawHost->setColour(ctx, &ink);
             OfxStatus tst = kOfxStatFailed;
             if (gDrawHost->drawText)
-                tst = gDrawHost->drawText(ctx, names[i], &tp,
+                tst = gDrawHost->drawText(ctx, label, &tp,
                                           kOfxDrawTextAlignmentCenterH | kOfxDrawTextAlignmentCenterV);
             if (tst != kOfxStatOK)
-                drawTinyText(ctx, names[i], textCx, cy, bh * 0.22);
+                drawTinyText(ctx, label, textCx, cy, bh * 0.20);
         }
     }
 }
@@ -549,6 +608,7 @@ static bool loadPolygonParam(OfxPropertySetHandle inArgs)
     if (gParamHost->paramGetHandle(paramSet, "shapeRotation", &rtp, nullptr) == kOfxStatOK && rtp)
         gParamHost->paramGetValueAtTime(rtp, t, &rdeg);
     double rrad = rdeg * 3.14159265358979323846 / 180.0;
+    gRotDeg = rdeg;
     gRotCos = std::cos(rrad);
     gRotSin = std::sin(rrad);
     gCenX = ext[0] * 0.5;
@@ -757,42 +817,82 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                 for (int i = 0; i < 9; ++i)
                     disp[i] = shapeToDisplay(c[i]);
 
-                // Faint dashed box (9px dash, 5px gap on screen).
+                // Solid light-gray box, like Resolve's own transform controller.
                 {
                     OfxPointD bc[4] = { disp[0], disp[2], disp[4], disp[6] };
-                    double avgPs = (pscale[0] + pscale[1]) * 0.5;
-                    double dash = 9.0 * avgPs, gap = 5.0 * avgPs;
-                    std::vector<OfxPointD> segs;
-                    for (int e = 0; e < 4; ++e) {
-                        OfxPointD a = bc[e], bpt = bc[(e + 1) % 4];
-                        double dx = bpt.x - a.x, dy = bpt.y - a.y;
-                        double len = std::sqrt(dx * dx + dy * dy);
-                        if (len <= 1e-9) continue;
-                        double ux = dx / len, uy = dy / len;
-                        for (double d0 = 0.0; d0 < len; d0 += dash + gap) {
-                            double d1 = std::min(d0 + dash, len);
-                            segs.push_back(OfxPointD{ a.x + ux * d0, a.y + uy * d0 });
-                            segs.push_back(OfxPointD{ a.x + ux * d1, a.y + uy * d1 });
-                        }
-                    }
-                    OfxRGBAColourF boxCol = { 0.78f, 0.82f, 0.88f, 0.85f };
+                    OfxRGBAColourF boxCol = { 0.85f, 0.87f, 0.90f, 0.95f };
                     gDrawHost->setColour(ctx, &boxCol);
                     gDrawHost->setLineWidth(ctx, 1.0f);
-                    if (segs.size() >= 2)
-                        gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, segs.data(), (int) segs.size());
+                    gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, bc, 4);
                 }
 
                 double half = 5.0 * pscale[0];    // ~10 screen px square handle
-                OfxRGBAColourF hdFill = { 1.0f, 1.0f, 1.0f, 0.85f };
-                OfxRGBAColourF hdEdge = { 0.0f, 0.0f, 0.0f, 1.0f };
+                OfxRGBAColourF hdFill = { 0.06f, 0.06f, 0.08f, 0.96f };
+                OfxRGBAColourF hdEdge = { 0.92f, 0.92f, 0.94f, 1.0f };
                 gDrawHost->setColour(ctx, &hdFill);
                 gDrawHost->setLineWidth(ctx, 1.0f);
                 for (int i = 0; i < 8; ++i)
                     drawSquareHandle(ctx, disp[i], half);
                 gDrawHost->setColour(ctx, &hdEdge);
-                gDrawHost->setLineWidth(ctx, 1.5f);
+                gDrawHost->setLineWidth(ctx, 1.0f);
                 for (int i = 0; i < 8; ++i)
                     drawSquareHandle(ctx, disp[i], half);
+
+                // Center handle (drag = move) and rotation handle above the
+                // top-middle, like Resolve's transform controller.
+                {
+                    OfxPointD centerDisp{ (disp[0].x + disp[4].x) * 0.5, (disp[0].y + disp[4].y) * 0.5 };
+                    // center: black disc, light rim, white cross
+                    {
+                        OfxPointD perim[12];
+                        double rx = 7.0 * pscale[0], ry = 7.0 * pscale[1];
+                        for (int k = 0; k < 12; ++k) {
+                            double ang = k * 3.14159265358979323846 / 6.0;
+                            perim[k].x = centerDisp.x + rx * std::cos(ang);
+                            perim[k].y = centerDisp.y + ry * std::sin(ang);
+                        }
+                        gDrawHost->setColour(ctx, &hdFill);
+                        gDrawHost->draw(ctx, kOfxDrawPrimitivePolygon, perim, 12);
+                        gDrawHost->setColour(ctx, &hdEdge);
+                        gDrawHost->setLineWidth(ctx, 1.0f);
+                        gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, perim, 12);
+                        OfxPointD cross[4] = {
+                            { centerDisp.x - 4.5 * pscale[0], centerDisp.y }, { centerDisp.x + 4.5 * pscale[0], centerDisp.y },
+                            { centerDisp.x, centerDisp.y - 4.5 * pscale[1] }, { centerDisp.x, centerDisp.y + 4.5 * pscale[1] }
+                        };
+                        gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, cross, 4);
+                    }
+                    // rotation: stem + black disc with light rim and centre dot
+                    {
+                        double avgPs = (pscale[0] + pscale[1]) * 0.5;
+                        OfxPointD rot = rotationHandleDisplay(centerDisp, disp[1], avgPs);
+                        OfxPointD stem[2] = { disp[1], rot };
+                        OfxRGBAColourF stemCol = { 0.85f, 0.87f, 0.90f, 0.95f };
+                        gDrawHost->setColour(ctx, &stemCol);
+                        gDrawHost->setLineWidth(ctx, 1.0f);
+                        gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, stem, 2);
+                        OfxPointD perim[12];
+                        double rx = 8.0 * pscale[0], ry = 8.0 * pscale[1];
+                        for (int k = 0; k < 12; ++k) {
+                            double ang = k * 3.14159265358979323846 / 6.0;
+                            perim[k].x = rot.x + rx * std::cos(ang);
+                            perim[k].y = rot.y + ry * std::sin(ang);
+                        }
+                        gDrawHost->setColour(ctx, &hdFill);
+                        gDrawHost->draw(ctx, kOfxDrawPrimitivePolygon, perim, 12);
+                        gDrawHost->setColour(ctx, &hdEdge);
+                        gDrawHost->setLineWidth(ctx, 1.0f);
+                        gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, perim, 12);
+                        OfxPointD dot[8];
+                        double drx = 2.5 * pscale[0], dry = 2.5 * pscale[1];
+                        for (int k = 0; k < 8; ++k) {
+                            double ang = k * 3.14159265358979323846 / 4.0;
+                            dot[k].x = rot.x + drx * std::cos(ang);
+                            dot[k].y = rot.y + dry * std::sin(ang);
+                        }
+                        gDrawHost->draw(ctx, kOfxDrawPrimitivePolygon, dot, 8);
+                    }
+                }
 
                 // Diamonds on edge midpoints: only shown while edge editing is
                 // actually available (Edge edit mode on, or Ctrl held), so the
@@ -819,7 +919,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
         // default; Inspector > Viewer controls moves/scales it). Always
         // visible, even with the guides off, so they can be turned back on.
         {
-            OverlayRect rects[3], panel;
+            OverlayRect rects[6], panel;
             if (overlayButtonRects(gPoints, pscale[0], pscale[1], rects, &panel))
                 drawOverlayButtons(ctx, rects, &panel);
         }
@@ -854,16 +954,17 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
             return kOfxStatOK;
         }
 
-        // ---- 0) On-screen button panel -----------------------------------
-        // EDGE (edge-edit mode), LOCK (lock proportions), GUIDES (show/hide).
-        // Clicking a button toggles its Inspector parameter and starts no drag.
+        // ---- 0) On-screen control box ------------------------------------
+        // EDGE / LOCK / GUIDES / LABELS toggle their Inspector parameters;
+        // RESET zeroes scale/width/height/rotation/offset, CENTER zeroes
+        // the offsets. Clicking starts no drag.
         {
             std::vector<OfxPointD> dispPts = gPoints;
             for (OfxPointD &p : dispPts)
                 p = shapeToDisplay(p);
-            OverlayRect rects[3], panel;
+            OverlayRect rects[6], panel;
             if (overlayButtonRects(dispPts, scale[0], scale[1], rects, &panel)) {
-                for (int i = 0; i < 3; ++i) {
+                for (int i = 0; i < 6; ++i) {
                     if (rawPen.x >= rects[i].x0 && rawPen.x <= rects[i].x1 &&
                         rawPen.y >= rects[i].y0 && rawPen.y <= rects[i].y1) {
                         void *binst = nullptr;
@@ -873,14 +974,30 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                             gEffectHost->getParamSet((OfxImageEffectHandle) binst, &bps);
                             double bt = 0.0;
                             gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &bt);
-                            const char *names[3] = { "edgeEditMode", "lockProportions", "showHandles" };
-                            bool cur[3] = { gEdgeEditMode, gLockProp, gShowHandles };
                             gParamHost->paramEditBegin(bps, "Viewer button");
-                            setBoolParamValue(bps, names[i], bt, !cur[i]);
+                            if (i < 4) {
+                                const char *names[4] = { "edgeEditMode", "lockProportions",
+                                                         "showHandles", "controllerLabels" };
+                                bool cur[4] = { gEdgeEditMode, gLockProp, gShowHandles, gControllerLabels };
+                                setBoolParamValue(bps, names[i], bt, !cur[i]);
+                            } else if (i == 4) {   // RESET: transforms back to defaults
+                                setDoubleParamValue(bps, "shapeScale", bt, 100.0);
+                                setDoubleParamValue(bps, "shapeWidth", bt, 100.0);
+                                setDoubleParamValue(bps, "shapeHeight", bt, 100.0);
+                                setDoubleParamValue(bps, "shapeRotation", bt, 0.0);
+                                setDoubleParamValue(bps, "offsetX", bt, 0.0);
+                                setDoubleParamValue(bps, "offsetY", bt, 0.0);
+                            } else {               // CENTER: offsets to zero
+                                setDoubleParamValue(bps, "offsetX", bt, 0.0);
+                                setDoubleParamValue(bps, "offsetY", bt, 0.0);
+                            }
                             gParamHost->paramEditEnd(bps);
                             logLine(i == 0 ? "viewer button: edge mode toggled"
                                    : i == 1 ? "viewer button: lock proportions toggled"
-                                            : "viewer button: guides toggled");
+                                   : i == 2 ? "viewer button: guides toggled"
+                                   : i == 3 ? "viewer button: labels toggled"
+                                   : i == 4 ? "viewer button: transform reset"
+                                            : "viewer button: shape centred");
                         }
                         return kOfxStatOK;
                     }
@@ -941,6 +1058,22 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
         const bool ctrl = ctrlHeld();
         const bool edgeMode = gEdgeEditMode || ctrl;
 
+        // ---- 1b) Rotation handle (above the box, transform-controller style)
+        if (gShowHandles && bb.valid && gPoints.size() >= 2) {
+            OfxPointD centerDisp = shapeToDisplay(OfxPointD{ (bb.x0 + bb.x1) * 0.5, (bb.y0 + bb.y1) * 0.5 });
+            OfxPointD topMidDisp = shapeToDisplay(OfxPointD{ (bb.x0 + bb.x1) * 0.5, bb.y0 });
+            double avgPs = (scale[0] + scale[1]) * 0.5;
+            OfxPointD rot = rotationHandleDisplay(centerDisp, topMidDisp, avgPs);
+            double rdx = rawPen.x - rot.x, rdy = rawPen.y - rot.y;
+            double rrad2 = 12.0 * avgPs;
+            if (rdx * rdx + rdy * rdy <= rrad2 * rrad2) {
+                beginDrag(DM_Rotate, pen, rawPen);
+                gDragRotDeg0 = gRotDeg;
+                gDragCenterDisp = shapeToDisplay(OfxPointD{ gCenX, gCenY });
+                return kOfxStatOK;
+            }
+        }
+
         // ---- 2) Bounding-box resize handles ------------------------------
         if (bb.valid && gPoints.size() >= 2 && gShowHandles) {
             OfxPointD handles[8] = {
@@ -986,6 +1119,18 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
             if (bestEdge >= 0) {
                 beginDrag(DM_Edge, pen, rawPen);
                 gDragEdge = bestEdge;
+                return kOfxStatOK;
+            }
+        }
+
+        // ---- 3b) Center handle: drag = move (transform-controller style) --
+        if (gShowHandles && bb.valid && gPoints.size() >= 2) {
+            OfxPointD centerDisp = shapeToDisplay(OfxPointD{ (bb.x0 + bb.x1) * 0.5, (bb.y0 + bb.y1) * 0.5 });
+            double avgPs = (scale[0] + scale[1]) * 0.5;
+            double cdx = rawPen.x - centerDisp.x, cdy = rawPen.y - centerDisp.y;
+            double crad = 10.0 * avgPs;
+            if (cdx * cdx + cdy * cdy <= crad * crad) {
+                beginDrag(DM_Move, pen, rawPen);
                 return kOfxStatOK;
             }
         }
@@ -1135,6 +1280,24 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
             gParamHost->paramEditBegin(paramSet, "Move shape");
             setDoubleParamValue(paramSet, "offsetX", t, gDragOffXPct0 + dxPct);
             setDoubleParamValue(paramSet, "offsetY", t, gDragOffYPct0 + dyPct);
+            gParamHost->paramEditEnd(paramSet);
+            return kOfxStatOK;
+        }
+
+        if (gDragMode == DM_Rotate) {
+            double v0x = gDragStartRaw.x - gDragCenterDisp.x;
+            double v0y = gDragStartRaw.y - gDragCenterDisp.y;
+            double v1x = rawPen.x - gDragCenterDisp.x;
+            double v1y = rawPen.y - gDragCenterDisp.y;
+            if ((v0x * v0x + v0y * v0y) <= 1e-12 || (v1x * v1x + v1y * v1y) <= 1e-12)
+                return kOfxStatReplyDefault;
+            double a0 = std::atan2(v0y, v0x);
+            double a1 = std::atan2(v1y, v1x);
+            double diff = std::atan2(std::sin(a1 - a0), std::cos(a1 - a0));   // wrapped to [-pi, pi]
+            double ddeg = diff * 180.0 / 3.14159265358979323846;
+            double newRot = std::max(-3600.0, std::min(3600.0, gDragRotDeg0 + ddeg));
+            gParamHost->paramEditBegin(paramSet, "Rotate shape");
+            setDoubleParamValue(paramSet, "shapeRotation", t, newRot);
             gParamHost->paramEditEnd(paramSet);
             return kOfxStatOK;
         }
