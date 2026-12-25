@@ -21,9 +21,6 @@ if not defined OFX_PLUGIN_DIR set "OFX_PLUGIN_DIR=%CommonProgramFiles%\OFX\Plugi
 
 set "SDK_ARG="
 if defined OFX_SDK_DIR set "SDK_ARG=-DOFX_SDK_DIR=%OFX_SDK_DIR%"
-rem Single-folder install: an SDK pasted into .\SDK inside this folder
-rem is used automatically - no other setup needed.
-if not defined OFX_SDK_DIR if exist "%PROJ%\SDK\include\ofxImageEffect.h" set "SDK_ARG=-DOFX_SDK_DIR=%PROJ%\SDK"
 
 echo [1/5] Configuring...
 if not exist "%PROJ%\build\CMakeCache.txt" (
