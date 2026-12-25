@@ -378,131 +378,67 @@ static void drawTinyText(OfxDrawContextHandle ctx, const char *text, double cx, 
     }
 }
 
-// Draw the control box: black panel, gray borders, one button per action
-// in a 3x2 grid (EDGE / LOCK / GUIDES / LABELS / RESET / CENTER), styled
-// like the AI Background Remover panel. Toggle buttons show their state
-// in the label (ON/OFF): ON = coloured text/border (pink, orange, cyan,
-// green), OFF = light gray text on black. RESET/CENTER are momentary
-// actions with white text.
+// Draw the control box in the AI Background Remover panel style: black
+// panel, thin gray borders, text-only buttons in a 3x2 grid (EDGE / LOCK /
+// GUIDES / LABELS / RESET / CENTER). A toggle that is ON shows green text
+// with a yellow border (like that app's active ADD BOX button); OFF shows
+// plain white text. RESET is a destructive-ish action, so it gets the red
+// text of REMOVE BOX; CENTER stays white.
 static void drawOverlayButtons(OfxDrawContextHandle ctx, const OverlayRect r[6], const OverlayRect *panel)
 {
     const bool on[6] = { gEdgeEditMode, gLockProp, gShowHandles, gControllerLabels, false, false };
     static const char *baseNames[6] = { "EDGE", "LOCK", "GUIDES", "LABELS", "RESET", "CENTER" };
-    static const OfxRGBAColourF btnCol[6] = {
-        { 0.95f, 0.30f, 0.65f, 1.0f },   // pink: edge
-        { 1.00f, 0.55f, 0.05f, 1.0f },   // orange: lock
-        { 0.00f, 0.80f, 0.95f, 1.0f },   // cyan: guides
-        { 0.35f, 0.95f, 0.45f, 1.0f },   // green: labels
-        { 0.92f, 0.92f, 0.94f, 1.0f },   // white: reset (action)
-        { 0.92f, 0.92f, 0.94f, 1.0f },   // white: center (action)
-    };
     const float op = (float) std::max(0.2, std::min(1.0, gControllerOpacity / 100.0));
-    OfxRGBAColourF grayText = { 0.78f, 0.80f, 0.84f, 1.0f };
-    OfxRGBAColourF grayEdge = { 0.55f, 0.57f, 0.62f, 1.0f };
+    OfxRGBAColourF white  = { 0.93f, 0.93f, 0.95f, op };
+    OfxRGBAColourF green  = { 0.35f, 0.95f, 0.45f, op };
+    OfxRGBAColourF red    = { 1.00f, 0.48f, 0.42f, op };
+    OfxRGBAColourF yellow = { 1.00f, 0.85f, 0.10f, op };
+    OfxRGBAColourF gray   = { 0.52f, 0.53f, 0.57f, op };
 
     if (panel) {
-        OfxRGBAColourF panelCol = { 0.04f, 0.04f, 0.05f, 0.92f * op };
+        OfxRGBAColourF panelCol = { 0.02f, 0.02f, 0.02f, 0.95f * op };
         OfxPointD pc[2] = { { panel->x0, panel->y0 }, { panel->x1, panel->y1 } };
         gDrawHost->setColour(ctx, &panelCol);
         gDrawHost->draw(ctx, kOfxDrawPrimitiveRectangle, pc, 2);
         OfxPointD pb[4] = { { panel->x0, panel->y0 }, { panel->x1, panel->y0 },
                             { panel->x1, panel->y1 }, { panel->x0, panel->y1 } };
-        gDrawHost->setColour(ctx, &grayEdge);
+        gDrawHost->setColour(ctx, &gray);
         gDrawHost->setLineWidth(ctx, 1.0f);
         gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, pb, 4);
     }
 
     for (int i = 0; i < 6; ++i) {
-        OfxRGBAColourF bg = { 0.07f, 0.07f, 0.08f, 0.96f * op };
+        const bool isOn = (i < 4 && on[i]);
+        OfxRGBAColourF bg = { 0.06f, 0.06f, 0.06f, 0.97f * op };
         OfxPointD corners[2] = { { r[i].x0, r[i].y0 }, { r[i].x1, r[i].y1 } };
         gDrawHost->setColour(ctx, &bg);
         gDrawHost->draw(ctx, kOfxDrawPrimitiveRectangle, corners, 2);
 
-        OfxRGBAColourF edgeCol = (i < 4 && on[i]) ? btnCol[i] : grayEdge;
-        edgeCol.a = op;
         OfxPointD border[4] = { { r[i].x0, r[i].y0 }, { r[i].x1, r[i].y0 },
                                 { r[i].x1, r[i].y1 }, { r[i].x0, r[i].y1 } };
-        gDrawHost->setColour(ctx, &edgeCol);
-        gDrawHost->setLineWidth(ctx, 1.0f);
+        gDrawHost->setColour(ctx, isOn ? &yellow : &gray);
+        gDrawHost->setLineWidth(ctx, isOn ? 1.5f : 1.0f);
         gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, border, 4);
 
+        // Centred text: name, plus ON/OFF for the four toggles.
+        char label[24];
+        if (i < 4)
+            snprintf(label, sizeof(label), "%s %s", baseNames[i], on[i] ? "ON" : "OFF");
+        else
+            snprintf(label, sizeof(label), "%s", baseNames[i]);
+
+        OfxRGBAColourF ink = (i == 4) ? red : (isOn ? green : white);
+        double cx = (r[i].x0 + r[i].x1) * 0.5;
         double cy = (r[i].y0 + r[i].y1) * 0.5;
         double bh = r[i].y1 - r[i].y0;
-        double cx = (r[i].x0 + r[i].x1) * 0.5;
-        double iconCx = gControllerLabels ? r[i].x0 + bh * 0.62 : cx;
-        OfxRGBAColourF ink = (i < 4) ? (on[i] ? btnCol[i] : grayText) : btnCol[i];
-        ink.a = op;
+        OfxPointD tp{ cx, cy };
         gDrawHost->setColour(ctx, &ink);
-        gDrawHost->setLineWidth(ctx, 1.5f);
-        if (i == 0) {                                   // diamond (edge)
-            double hw = bh * 0.34, hh = bh * 0.32;
-            OfxPointD d[4] = { { iconCx, cy - hh }, { iconCx + hw, cy }, { iconCx, cy + hh }, { iconCx - hw, cy } };
-            gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, d, 4);
-        } else if (i == 1) {                            // two overlapping squares (lock)
-            double s2 = bh * 0.20, ox = bh * 0.20;
-            for (int k = -1; k <= 1; k += 2) {
-                double ccx = iconCx + k * ox;
-                OfxPointD sq[4] = { { ccx - s2, cy - s2 }, { ccx + s2, cy - s2 },
-                                    { ccx + s2, cy + s2 }, { ccx - s2, cy + s2 } };
-                gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, sq, 4);
-            }
-        } else if (i == 2) {                            // eye (guides)
-            double hw = bh * 0.38, hh = bh * 0.24;
-            OfxPointD d[4] = { { iconCx - hw, cy }, { iconCx, cy - hh }, { iconCx + hw, cy }, { iconCx, cy + hh } };
-            gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, d, 4);
-            double s2 = bh * 0.08;
-            OfxPointD dot[4] = { { iconCx - s2, cy - s2 }, { iconCx + s2, cy - s2 },
-                                 { iconCx + s2, cy + s2 }, { iconCx - s2, cy + s2 } };
-            gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, dot, 4);
-        } else if (i == 3) {                            // "Aa"-ish tag (labels): small tag rect + dot
-            double hw = bh * 0.34, hh = bh * 0.24;
-            OfxPointD tag[4] = { { iconCx - hw, cy - hh }, { iconCx + hw, cy - hh },
-                                 { iconCx + hw, cy + hh }, { iconCx - hw, cy + hh } };
-            gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, tag, 4);
-            OfxPointD ln[2] = { { iconCx - hw * 0.55, cy }, { iconCx + hw * 0.55, cy } };
-            gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, ln, 2);
-        } else if (i == 4) {                            // circular arrow (reset)
-            OfxPointD arc[8];
-            for (int k = 0; k < 8; ++k) {
-                double ang = (k / 8.0) * 3.14159265358979323846 * 1.5 + 0.4;
-                arc[k].x = iconCx + bh * 0.30 * std::cos(ang);
-                arc[k].y = cy + bh * 0.30 * std::sin(ang);
-            }
-            gDrawHost->draw(ctx, kOfxDrawPrimitiveLineStrip, arc, 8);
-            OfxPointD tip = arc[7];
-            OfxPointD ah[2] = { { tip.x - bh * 0.22, tip.y }, { tip.x + bh * 0.10, tip.y + bh * 0.10 } };
-            gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, ah, 2);
-        } else {                                        // crosshair (center)
-            double rr = bh * 0.28;
-            OfxPointD circ[8];
-            for (int k = 0; k < 8; ++k) {
-                double ang = k * 3.14159265358979323846 / 4.0;
-                circ[k].x = iconCx + rr * std::cos(ang);
-                circ[k].y = cy + rr * std::sin(ang);
-            }
-            gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, circ, 8);
-            OfxPointD cross[4] = { { iconCx - rr * 1.5, cy }, { iconCx + rr * 1.5, cy },
-                                   { iconCx, cy - rr * 1.5 }, { iconCx, cy + rr * 1.5 } };
-            gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, cross, 4);
-        }
-
-        // Name (+ ON/OFF state for toggles), written next to the icon.
-        if (gControllerLabels) {
-            char label[24];
-            if (i < 4)
-                snprintf(label, sizeof(label), "%s %s", baseNames[i], on[i] ? "ON" : "OFF");
-            else
-                snprintf(label, sizeof(label), "%s", baseNames[i]);
-            double textCx = (r[i].x0 + bh * 1.25 + r[i].x1) * 0.5;
-            OfxPointD tp{ textCx, cy };
-            gDrawHost->setColour(ctx, &ink);
-            OfxStatus tst = kOfxStatFailed;
-            if (gDrawHost->drawText)
-                tst = gDrawHost->drawText(ctx, label, &tp,
-                                          kOfxDrawTextAlignmentCenterH | kOfxDrawTextAlignmentCenterV);
-            if (tst != kOfxStatOK)
-                drawTinyText(ctx, label, textCx, cy, bh * 0.20);
-        }
+        OfxStatus tst = kOfxStatFailed;
+        if (gDrawHost->drawText)
+            tst = gDrawHost->drawText(ctx, label, &tp,
+                                      kOfxDrawTextAlignmentCenterH | kOfxDrawTextAlignmentCenterV);
+        if (tst != kOfxStatOK)
+            drawTinyText(ctx, label, cx, cy, bh * 0.22);
     }
 }
 
