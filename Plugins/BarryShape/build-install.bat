@@ -11,7 +11,10 @@ rem                     then a legacy ..\openfx folder; see OpenFX\README.md)
 rem   OFX_PLUGIN_DIR    install parent folder (default: %CommonProgramFiles%\OFX\Plugins)
 
 set "PROJ=%~dp0"
-set "BUNDLE_SRC=%PROJ%build\bundle\BarryShape.ofx.bundle"
+rem Remove trailing backslash: a quoted path ending in \ escapes
+rem the closing quote, breaking cmake -S "%PROJ%".
+if "%PROJ:~-1%"=="\" set "PROJ=%PROJ:~0,-1%"
+set "BUNDLE_SRC=%PROJ%\build\bundle\BarryShape.ofx.bundle"
 
 if not defined OFX_PLUGIN_DIR set "OFX_PLUGIN_DIR=%CommonProgramFiles%\OFX\Plugins"
 set "DEST=%OFX_PLUGIN_DIR%\BarryShape.ofx.bundle"
@@ -20,15 +23,15 @@ set "SDK_ARG="
 if defined OFX_SDK_DIR set "SDK_ARG=-DOFX_SDK_DIR=%OFX_SDK_DIR%"
 
 echo [1/5] Configuring...
-if not exist "%PROJ%build\CMakeCache.txt" (
-    cmake -S "%PROJ%" -B "%PROJ%build" -A x64 %SDK_ARG%
+if not exist "%PROJ%\build\CMakeCache.txt" (
+    cmake -S "%PROJ%" -B "%PROJ%\build" -A x64 %SDK_ARG%
     if errorlevel 1 goto fail
 ) else (
     echo     build folder already configured, skipping.
 )
 
 echo [2/5] Building Release...
-cmake --build "%PROJ%build" --config Release
+cmake --build "%PROJ%\build" --config Release
 if errorlevel 1 goto fail
 
 echo [3/5] Staging into the bundle...
@@ -36,12 +39,12 @@ rem CMake's POST_BUILD step normally stages this already; build it here too
 rem in case an older build folder produced only the bare .ofx.
 if not exist "%BUNDLE_SRC%\Contents\Win64\BarryShape.ofx" (
     set "OFX_BIN="
-    if exist "%PROJ%build\Release\BarryShape.ofx" set "OFX_BIN=%PROJ%build\Release\BarryShape.ofx"
-    if not defined OFX_BIN if exist "%PROJ%build\BarryShape.ofx" set "OFX_BIN=%PROJ%build\BarryShape.ofx"
-    if not defined OFX_BIN if exist "%PROJ%build\Plugins\BarryShape\Release\BarryShape.ofx" set "OFX_BIN=%PROJ%build\Plugins\BarryShape\Release\BarryShape.ofx"
-    if not defined OFX_BIN if exist "%PROJ%build\Plugins\BarryShape\BarryShape.ofx" set "OFX_BIN=%PROJ%build\Plugins\BarryShape\BarryShape.ofx"
+    if exist "%PROJ%\build\Release\BarryShape.ofx" set "OFX_BIN=%PROJ%\build\Release\BarryShape.ofx"
+    if not defined OFX_BIN if exist "%PROJ%\build\BarryShape.ofx" set "OFX_BIN=%PROJ%\build\BarryShape.ofx"
+    if not defined OFX_BIN if exist "%PROJ%\build\Plugins\BarryShape\Release\BarryShape.ofx" set "OFX_BIN=%PROJ%\build\Plugins\BarryShape\Release\BarryShape.ofx"
+    if not defined OFX_BIN if exist "%PROJ%\build\Plugins\BarryShape\BarryShape.ofx" set "OFX_BIN=%PROJ%\build\Plugins\BarryShape\BarryShape.ofx"
     if not defined OFX_BIN (
-        echo ERROR: BarryShape.ofx not found under "%PROJ%build".
+        echo ERROR: BarryShape.ofx not found under "%PROJ%\build".
         goto fail
     )
     mkdir "%BUNDLE_SRC%\Contents\Win64" 2>nul
