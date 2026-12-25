@@ -144,4 +144,5 @@ rest of the DaVinciPlugins workspace:
    Effects > Open FX > BarryOFXPlugin.
 
 Maintainers publish that single folder with `make-simple-package.bat`
-in the workspace root (output: `Distribution\BarryShape\`).
+in the workspace root: it zips `Plugins\BarryShape\` (the package's
+home) into `Distribution\BarryShape.zip`.
