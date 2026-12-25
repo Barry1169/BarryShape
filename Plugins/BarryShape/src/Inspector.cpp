@@ -275,6 +275,8 @@ OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*
     defineDouble(ps, "offsetX",       "Offset X (%)",  0.0, -1000.0, 1000.0, -100.0, 100.0, "transformGroup");
     defineDouble(ps, "offsetY",       "Offset Y (%)",  0.0, -1000.0, 1000.0, -100.0, 100.0, "transformGroup");
     defineDouble(ps, "shapeScale",    "Scale (%)",   100.0,    1.0, 1000.0,   10.0, 300.0, "transformGroup");
+    defineDouble(ps, "shapeWidth",    "Width (%)",   100.0,    1.0, 1000.0,   10.0, 300.0, "transformGroup");
+    defineDouble(ps, "shapeHeight",   "Height (%)",  100.0,    1.0, 1000.0,   10.0, 300.0, "transformGroup");
     defineDouble(ps, "shapeRotation", "Rotation (deg)", 0.0, -3600.0, 3600.0, -180.0, 180.0, "transformGroup");
 
     // ---- Points ---------------------------------------------------------
@@ -301,6 +303,11 @@ OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*
 
     // Transparent background: on = the shape alone on transparent. Off = the shape is drawn over the clip.
     defineBool(ps, "bgTransparent", "Transparent background", 0);
+
+    // Edge edit mode: on = dragging near an edge in the viewer moves that whole edge
+    // (both its points, sliding along the edge normal). Off = holding Ctrl while
+    // dragging does the same thing temporarily. See Overlay.cpp.
+    defineBool(ps, "edgeEditMode", "Edge edit mode", 0);
 
     // ---- Hidden: the overlay manages these ------------------------------
     // Order: which slots make the outline, in order, for example "0,1,2".

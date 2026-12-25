@@ -109,18 +109,20 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs)
     if (trackMode)
         pts = trk.a;
 
-    // Scale and rotate the shape around the frame center.
-    const double sc = (fp.scalePct > 0.0) ? fp.scalePct / 100.0 : 1.0;
+    // Scale (uniform Scale x Width/Height) and rotate around the frame center.
+    const double sc  = (fp.scalePct  > 0.0) ? fp.scalePct / 100.0 : 1.0;
+    const double scx = sc * ((fp.widthPct  > 0.0) ? fp.widthPct / 100.0 : 1.0);
+    const double scy = sc * ((fp.heightPct > 0.0) ? fp.heightPct / 100.0 : 1.0);
     const double rotDeg = fp.rotDeg;
     const double rotRad = rotDeg * 3.14159265358979323846 / 180.0;
     const double rcos = std::cos(rotRad), rsin = std::sin(rotRad);
     const double ccx = ext[0] * 0.5, ccy = ext[1] * 0.5;
     auto transformShape = [&](std::vector<OfxPointD> &v) {
-        if (sc == 1.0 && rotDeg == 0.0)
+        if (scx == 1.0 && scy == 1.0 && rotDeg == 0.0)
             return;
         for (OfxPointD &p : v) {
-            double dx = (p.x - ccx) * sc;
-            double dy = (p.y - ccy) * sc;
+            double dx = (p.x - ccx) * scx;
+            double dy = (p.y - ccy) * scy;
             p.x = ccx + dx * rcos - dy * rsin;
             p.y = ccy + dx * rsin + dy * rcos;
         }

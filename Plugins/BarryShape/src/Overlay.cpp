@@ -1,5 +1,5 @@
 // Overlay.cpp
-// Only the Alt-key check (delete a grabbed point) is Windows-specific; the rest
+// Only the keyboard-modifier checks (Alt-delete, Ctrl edge drag, Shift locks) are Windows-specific; the rest
 // is plain OFX, so the plugin also builds on Linux/macOS hosts.
 #if defined(_WIN32)
 #define NOMINMAX
@@ -11,6 +11,11 @@
 #include "Geometry.h"
 #include "Rounding.h"
 #include "Morph.h"
+#if !defined(_WIN32)
+#define VK_CONTROL 0
+#define VK_SHIFT 0
+#define VK_MENU 0
+#endif
 #include <cstdio>
 #include <cstring>
 #include <cmath>
@@ -27,9 +32,167 @@ static std::vector<int> gSlots;               // gSlots[i] = slot number of gPoi
 static bool gSlotMode = false;
 static std::vector<OfxPointD> gPoints;        // control points, canonical pixels (before transform)
 
-static double gOffX = 0.0, gOffY = 0.0;                   // shape offset
-static double gScale = 1.0, gCenX = 0.0, gCenY = 0.0;     // shape scale and the frame center it scales around
+static double gOffX = 0.0, gOffY = 0.0;                   // shape offset, canonical units
+static double gOffXPct = 0.0, gOffYPct = 0.0;             // shape offset, Inspector percent values
+static double gScaleX = 1.0, gScaleY = 1.0;               // Scale x Width / Scale x Height
+static double gWidthPct = 100.0, gHeightPct = 100.0;      // Width / Height slider values (percent)
+static double gCenX = 0.0, gCenY = 0.0;                   // frame center the transform scales around
+static double gFrameExt[2] = { 0.0, 0.0 };                // frame size, canonical units (0 = unknown)
 static double gRotCos = 1.0, gRotSin = 0.0;               // shape rotation
+static bool   gEdgeEditMode = false;                      // "Edge edit mode" Inspector checkbox
+
+// What a drag grabbed (set on PenDown, used on PenMotion until PenUp).
+enum DragMode { DM_None, DM_Point, DM_Edge, DM_Move, DM_Resize };
+static DragMode gDragMode = DM_None;
+static int    gDragEdge = -1;                              // segment index for DM_Edge (point i -> next point)
+static OfxPointD gDragStartShape = { 0.0, 0.0 };           // PenDown position, shape space
+static OfxPointD gDragStartRaw = { 0.0, 0.0 };             // PenDown position, display space (raw pen)
+static std::vector<OfxPointD> gDragStartPoints;            // all points at PenDown, shape space
+static double gDragOffXPct0 = 0.0, gDragOffYPct0 = 0.0;    // offset params at PenDown
+static double gDragWidthPct0 = 100.0, gDragHeightPct0 = 100.0;
+static double gDragScaleX0 = 1.0, gDragScaleY0 = 1.0;      // total x/y scale at PenDown
+static OfxPointD gDragHandlePt = { 0.0, 0.0 };             // resize handle grabbed, shape space
+static OfxPointD gDragOppPt = { 0.0, 0.0 };                // opposite handle, shape space (stays fixed)
+static bool   gDragMoveX = false, gDragMoveY = false;      // resize axes for DM_Resize
+
+// Keyboard modifiers. Windows-only on purpose (Alt-delete, Ctrl edge drag,
+// Shift-proportional resize); elsewhere they simply read as not held.
+static bool keyHeldWin(int vk)
+{
+#if defined(_WIN32)
+    return (GetAsyncKeyState(vk) & 0x8000) != 0;
+#else
+    (void) vk;
+    return false;
+#endif
+}
+static bool ctrlHeld()  { return keyHeldWin(VK_CONTROL); }
+static bool shiftHeld() { return keyHeldWin(VK_SHIFT); }
+
+// Shape space -> display space (what is on screen): scale about the frame
+// center, rotate, then offset. The exact inverse of displayToShape below,
+// and the same transform Render and the Draw guard apply.
+static OfxPointD shapeToDisplay(const OfxPointD &p)
+{
+    double dx = (p.x - gCenX) * gScaleX;
+    double dy = (p.y - gCenY) * gScaleY;
+    return OfxPointD{ gCenX + dx * gRotCos - dy * gRotSin + gOffX,
+                      gCenY + dx * gRotSin + dy * gRotCos + gOffY };
+}
+
+// Display space (raw pen position) -> shape space, with explicit scales.
+// The Scaled variant exists for drags: a Draw between PenDown and PenMotion
+// reloads the transform globals, and a drag that itself writes the Width/
+// Height sliders would otherwise change the meaning of "shape space"
+// mid-drag and compound (feedback loop). Drags convert with the scales
+// captured at PenDown (gDragScaleX0/Y0) instead.
+static OfxPointD displayToShapeScaled(const OfxPointD &d, double sx, double sy)
+{
+    double qx = d.x - gOffX - gCenX;
+    double qy = d.y - gOffY - gCenY;
+    double rx = qx * gRotCos + qy * gRotSin;
+    double ry = -qx * gRotSin + qy * gRotCos;
+    double ax = (sx != 0.0) ? sx : 1.0;
+    double ay = (sy != 0.0) ? sy : 1.0;
+    return OfxPointD{ gCenX + rx / ax, gCenY + ry / ay };
+}
+static OfxPointD displayToShape(const OfxPointD &d)
+{
+    return displayToShapeScaled(d, gScaleX, gScaleY);
+}
+
+struct BBox { double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0; bool valid = false; };
+static BBox bboxOf(const std::vector<OfxPointD> &pts)
+{
+    BBox b;
+    if (pts.empty())
+        return b;
+    b.x0 = b.x1 = pts[0].x;
+    b.y0 = b.y1 = pts[0].y;
+    for (const OfxPointD &p : pts) {
+        b.x0 = std::min(b.x0, p.x); b.x1 = std::max(b.x1, p.x);
+        b.y0 = std::min(b.y0, p.y); b.y1 = std::max(b.y1, p.y);
+    }
+    b.valid = true;
+    return b;
+}
+
+// Snapshot everything a drag needs. Called on PenDown when a resize/move/
+// edge drag starts; PenMotion then works purely from this snapshot (plus
+// the untouched transform globals from loadPolygonParam), never reloading.
+static void beginDrag(DragMode mode, const OfxPointD &shapePen, const OfxPointD &rawPen)
+{
+    gDragMode = mode;
+    gDragStartShape = shapePen;
+    gDragStartRaw = rawPen;
+    gDragStartPoints = gPoints;
+    gDragOffXPct0 = gOffXPct;
+    gDragOffYPct0 = gOffYPct;
+    gDragWidthPct0 = gWidthPct;
+    gDragHeightPct0 = gHeightPct;
+    gDragScaleX0 = gScaleX;
+    gDragScaleY0 = gScaleY;
+}
+static void endDrag()
+{
+    gDragMode = DM_None;
+    gDragIndex = -1;
+    gDragEdge = -1;
+}
+
+// Set one double parameter (key at `time` when it already has keyframes,
+// otherwise a single constant - the same rule writeSlotPoint uses).
+// The caller wraps multiple writes in one paramEditBegin/End group.
+static void setDoubleParamValue(OfxParamSetHandle ps, const char *name, double time, double v)
+{
+    OfxParamHandle h = nullptr;
+    if (!ps || gParamHost->paramGetHandle(ps, name, &h, nullptr) != kOfxStatOK || !h)
+        return;
+    unsigned int nKeys = 0;
+    gParamHost->paramGetNumKeys(h, &nKeys);
+    if (nKeys > 0)
+        gParamHost->paramSetValueAtTime(h, time, v);
+    else
+        gParamHost->paramSetValue(h, v);
+}
+
+// Write one point slot directly (fractions of the frame, using the frame
+// size captured by loadPolygonParam). writeSlotPoint opens its own edit
+// group per call, so multi-point drags (edge move, box resize) use this
+// inside ONE group instead of nesting groups. Caller still calls
+// setShapeKindCustom(paramSet) inside the group.
+static void writePointRaw(OfxParamSetHandle ps, double t, int slot, const OfxPointD &p)
+{
+    if (!ps || slot < 0 || slot >= kMaxPts || gFrameExt[0] <= 0.0 || gFrameExt[1] <= 0.0)
+        return;
+    char nm[16];
+    snprintf(nm, sizeof(nm), "pt%d", slot);
+    OfxParamHandle ph = nullptr;
+    if (gParamHost->paramGetHandle(ps, nm, &ph, nullptr) != kOfxStatOK || !ph)
+        return;
+    unsigned int nk = 0;
+    gParamHost->paramGetNumKeys(ph, &nk);
+    if (nk > 0)
+        gParamHost->paramSetValueAtTime(ph, t, p.x / gFrameExt[0], p.y / gFrameExt[1]);
+    else
+        gParamHost->paramSetValue(ph, p.x / gFrameExt[0], p.y / gFrameExt[1]);
+}
+
+// Draw one small square handle (line loop) centered on a display position.
+static void drawSquareHandle(OfxDrawContextHandle ctx, const OfxPointD &c, double half)
+{
+    OfxPointD sq[4] = { { c.x - half, c.y - half }, { c.x + half, c.y - half },
+                        { c.x + half, c.y + half }, { c.x - half, c.y + half } };
+    gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, sq, 4);
+}
+
+// Draw one small diamond handle (line loop), used for edge midpoints.
+static void drawDiamondHandle(OfxDrawContextHandle ctx, const OfxPointD &c, double half)
+{
+    OfxPointD dm[4] = { { c.x, c.y - half }, { c.x + half, c.y },
+                        { c.x, c.y + half }, { c.x - half, c.y } };
+    gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, dm, 4);
+}
 static double gCornerR = 0.0;                             // global corner radius, canonical pixels
 static double gCornerSmooth = 0.0;                        // corner smoothing, 0..1
 static std::vector<double> gCornerMul;                    // per-corner radii (empty = use the global radius)
@@ -98,34 +261,51 @@ static bool loadPolygonParam(OfxPropertySetHandle inArgs)
         gPoints = sp;
     gSlotMode = true;
 
-    gScale = 1.0;
+    gScaleX = 1.0;
+    gScaleY = 1.0;
     gRotCos = 1.0;
     gRotSin = 0.0;
     gCornerR = 0.0;
 
     double ext[2] = { 0.0, 0.0 };
+    gFrameExt[0] = 0.0;
+    gFrameExt[1] = 0.0;
     if (frameExtent((OfxImageEffectHandle) inst, t, ext)) {
+        gFrameExt[0] = ext[0];
+        gFrameExt[1] = ext[1];
         for (OfxPointD &p : gPoints) { p.x *= ext[0]; p.y *= ext[1]; }
     } else {
         gPoints.clear();
     }
 
-    // Offsets: percent of the frame.
+    // Offsets: percent of the frame. Keep both the percent values (for
+    // writing back during drags) and the canonical-pixel values.
     OfxParamHandle ox = nullptr, oy = nullptr;
-    gOffX = 0.0;
-    gOffY = 0.0;
+    gOffXPct = 0.0;
+    gOffYPct = 0.0;
     if (gParamHost->paramGetHandle(paramSet, "offsetX", &ox, nullptr) == kOfxStatOK && ox)
-        gParamHost->paramGetValueAtTime(ox, t, &gOffX);
+        gParamHost->paramGetValueAtTime(ox, t, &gOffXPct);
     if (gParamHost->paramGetHandle(paramSet, "offsetY", &oy, nullptr) == kOfxStatOK && oy)
-        gParamHost->paramGetValueAtTime(oy, t, &gOffY);
-    gOffX *= ext[0] / 100.0;
-    gOffY *= ext[1] / 100.0;
+        gParamHost->paramGetValueAtTime(oy, t, &gOffYPct);
+    gOffX = gOffXPct * ext[0] / 100.0;
+    gOffY = gOffYPct * ext[1] / 100.0;
 
+    // Uniform Scale x the separate Width / Height sliders.
     OfxParamHandle scp = nullptr;
     double sv = 100.0;
     if (gParamHost->paramGetHandle(paramSet, "shapeScale", &scp, nullptr) == kOfxStatOK && scp)
         gParamHost->paramGetValueAtTime(scp, t, &sv);
-    gScale = (sv > 0.0) ? sv / 100.0 : 1.0;
+    gWidthPct = 100.0;
+    gHeightPct = 100.0;
+    OfxParamHandle wh = nullptr;
+    if (gParamHost->paramGetHandle(paramSet, "shapeWidth", &wh, nullptr) == kOfxStatOK && wh)
+        gParamHost->paramGetValueAtTime(wh, t, &gWidthPct);
+    OfxParamHandle hh = nullptr;
+    if (gParamHost->paramGetHandle(paramSet, "shapeHeight", &hh, nullptr) == kOfxStatOK && hh)
+        gParamHost->paramGetValueAtTime(hh, t, &gHeightPct);
+    double suni = (sv > 0.0) ? sv / 100.0 : 1.0;
+    gScaleX = suni * ((gWidthPct > 0.0) ? gWidthPct / 100.0 : 1.0);
+    gScaleY = suni * ((gHeightPct > 0.0) ? gHeightPct / 100.0 : 1.0);
 
     OfxParamHandle rtp = nullptr;
     double rdeg = 0.0;
@@ -196,8 +376,8 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
         if (gTrackActive) {
             auto xf = [](std::vector<OfxPointD> &v) {
                 for (OfxPointD &p : v) {
-                    double dx = (p.x - gCenX) * gScale;
-                    double dy = (p.y - gCenY) * gScale;
+                    double dx = (p.x - gCenX) * gScaleX;
+                    double dy = (p.y - gCenY) * gScaleY;
                     p.x = gCenX + dx * gRotCos - dy * gRotSin + gOffX;
                     p.y = gCenY + dx * gRotSin + dy * gRotCos + gOffY;
                 }
@@ -234,12 +414,8 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
             std::vector<OfxPointD> saved;
             ShiftGuard() {
                 saved = gPoints;
-                for (OfxPointD &p : gPoints) {
-                    double dx = (p.x - gCenX) * gScale;
-                    double dy = (p.y - gCenY) * gScale;
-                    p.x = gCenX + dx * gRotCos - dy * gRotSin + gOffX;
-                    p.y = gCenY + dx * gRotSin + dy * gRotCos + gOffY;
-                }
+                for (OfxPointD &p : gPoints)
+                    p = shapeToDisplay(p);
             }
             ~ShiftGuard() { gPoints = saved; }
         } shiftGuard;
@@ -275,54 +451,104 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
             gDrawHost->draw(ctx, kOfxDrawPrimitiveLineStrip, gPoints.data(), 2);
         }
 
+        // Bounding-box controller: 8 square resize handles (corners + side
+        // midpoints) on the shape bounds, dashed box, and a diamond handle
+        // on each edge midpoint. Drawn in display space, so compute the
+        // box from the shape-space points first (gPoints is currently in
+        // display space inside the ShiftGuard).
+        if (gPoints.size() >= 2) {
+            BBox sb;                              // shape-space bounds (pre-transform)
+            {
+                std::vector<OfxPointD> shapePts = gPoints;
+                for (OfxPointD &p : shapePts)
+                    p = displayToShape(p);
+                sb = bboxOf(shapePts);
+            }
+            if (sb.valid) {
+                OfxPointD c[9] = {
+                    { sb.x0, sb.y0 }, { (sb.x0 + sb.x1) * 0.5, sb.y0 }, { sb.x1, sb.y0 },
+                    { sb.x1, (sb.y0 + sb.y1) * 0.5 }, { sb.x1, sb.y1 }, { (sb.x0 + sb.x1) * 0.5, sb.y1 },
+                    { sb.x0, sb.y1 }, { sb.x0, (sb.y0 + sb.y1) * 0.5 }, { sb.x0, sb.y0 }
+                };
+                OfxPointD disp[9];
+                for (int i = 0; i < 9; ++i)
+                    disp[i] = shapeToDisplay(c[i]);
+                OfxRGBAColourF boxCol = { 0.85f, 0.85f, 0.85f, 1.0f };
+                gDrawHost->setColour(ctx, &boxCol);
+                gDrawHost->setLineWidth(ctx, 1.0f);
+                gDrawHost->draw(ctx, kOfxDrawPrimitiveLineStrip, disp, 9);
+
+                double half = 8.0 * pscale[0];    // ~16 screen px square
+                OfxRGBAColourF hdFill = { 1.0f, 1.0f, 1.0f, 0.85f };
+                OfxRGBAColourF hdEdge = { 0.0f, 0.0f, 0.0f, 1.0f };
+                gDrawHost->setColour(ctx, &hdFill);
+                gDrawHost->setLineWidth(ctx, 1.0f);
+                for (int i = 0; i < 8; ++i)
+                    drawSquareHandle(ctx, disp[i], half);
+                gDrawHost->setColour(ctx, &hdEdge);
+                gDrawHost->setLineWidth(ctx, 1.5f);
+                for (int i = 0; i < 8; ++i)
+                    drawSquareHandle(ctx, disp[i], half);
+
+                // Diamond on every edge midpoint: the edge-move grab target.
+                if (gPoints.size() >= 3) {
+                    gDrawHost->setColour(ctx, &hdFill);
+                    gDrawHost->setLineWidth(ctx, 1.0f);
+                    const size_t nn = gPoints.size();
+                    for (size_t i = 0; i < nn; ++i) {
+                        OfxPointD mid{ (gPoints[i].x + gPoints[(i + 1) % nn].x) * 0.5,
+                                       (gPoints[i].y + gPoints[(i + 1) % nn].y) * 0.5 };
+                        drawDiamondHandle(ctx, mid, half);
+                    }
+                }
+            }
+        }
+
         return kOfxStatOK;
     }
 
     // ------------------------------------------------------------- PenDown
     if (strcmp(action, kOfxInteractActionPenDown) == 0) {
         loadPolygonParam(inArgs);
+
+        double penArr[2] = { 0.0, 0.0 };
+        double scale[2] = { 1.0, 1.0 };
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 0, &penArr[0]);
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 1, &penArr[1]);
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &scale[0]);
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &scale[1]);
+        OfxPointD rawPen{ penArr[0], penArr[1] };
+        OfxPointD pen = displayToShape(rawPen);   // shape space
+
+        gDragIndex = -1;
+        endDrag();
         if (gTrackActive) {          // shape keyframes: the outline is view only
-            gDragIndex = -1;
+            return kOfxStatOK;
+        }
+        if (gPoints.empty()) {
+            if (gSlotMode) {
+                // Empty shape: a click seeds a tiny triangle (same as always) and starts dragging
+                // its first point. (Only when the order is simply empty; points exist but order
+                // empty handled by ensureDefaultShape in loadPolygonParam.)
+            }
             return kOfxStatOK;
         }
 
-        double pen[2] = { 0.0, 0.0 };
-        double scale[2] = { 1.0, 1.0 };
-        gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 0, &pen[0]);
-        gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 1, &pen[1]);
-        gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &scale[0]);
-        gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &scale[1]);
-
-        // The shape is drawn transformed, so move the click back into shape space.
+        // Alt held: delete the grabbed point by removing its slot from order. Never add one.
+        // (Windows-only check kept from the original code; extended to Ctrl below.)
         {
-            double qx = pen[0] - gOffX - gCenX;
-            double qy = pen[1] - gOffY - gCenY;
-            pen[0] = gCenX + (qx * gRotCos + qy * gRotSin) / gScale;
-            pen[1] = gCenY + (-qx * gRotSin + qy * gRotCos) / gScale;
-        }
-
-        // Grab radius: 10 screen pixels, converted to canonical units.
-        double radius = 10.0 * scale[0] / gScale;
-        gDragIndex = -1;
-        for (size_t i = 0; i < gPoints.size(); ++i) {
-            double dx = gPoints[i].x - pen[0];
-            double dy = gPoints[i].y - pen[1];
-            if (dx * dx + dy * dy <= radius * radius) {
-                gDragIndex = (int) i;
-                break;
-            }
-        }
-
-        if (gSlotMode) {
-            bool altHeld = false;
-#if defined(_WIN32)
-            altHeld = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-#endif
-            if (altHeld) {
-                // Alt held: delete the grabbed point by removing its slot from order. Never add one.
-                if (gDragIndex >= 0 && gDragIndex < (int) gSlots.size()) {
+            bool altHeld = keyHeldWin(VK_MENU);
+            if (altHeld && gSlotMode) {
+                double radius = 12.0 * scale[0] / std::max(std::fabs(gScaleX), 1e-9);
+                int hit = -1;
+                for (size_t i = 0; i < gPoints.size(); ++i) {
+                    double dx = gPoints[i].x - pen.x;
+                    double dy = gPoints[i].y - pen.y;
+                    if (dx * dx + dy * dy <= radius * radius) { hit = (int) i; break; }
+                }
+                if (hit >= 0 && hit < (int) gSlots.size()) {
                     std::vector<int> rest = gSlots;
-                    rest.erase(rest.begin() + gDragIndex);
+                    rest.erase(rest.begin() + hit);
                     std::string restOrd;
                     for (size_t i = 0; i < rest.size(); ++i) {
                         if (i) restOrd += ",";
@@ -332,17 +558,136 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                     gPropHost->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &dinst);
                     if (dinst)
                         writeOrderOnly((OfxImageEffectHandle) dinst, restOrd.c_str());
-                    gDragIndex = -1;   // the point is gone, nothing to drag
                     char dl[64];
                     snprintf(dl, sizeof(dl), "slot point deleted: %d left", (int) rest.size());
                     logLine(dl);
                 }
                 return kOfxStatOK;
             }
-            if (gDragIndex >= 0)
-                return kOfxStatOK;   // a click on a point only grabs it
+        }
 
-            // A click on empty space adds a point. Find the first free slot.
+        if (!gSlotMode)
+            return kOfxStatOK;
+
+        // ---- 1) Control points: grab to drag one point -------------------
+        {
+            double rX = 12.0 * scale[0] / std::max(std::fabs(gScaleX), 1e-9);
+            double rY = 12.0 * scale[1] / std::max(std::fabs(gScaleY), 1e-9);
+            for (size_t i = 0; i < gPoints.size(); ++i) {
+                double dx = std::fabs(gPoints[i].x - pen.x) / std::max(rX, 1e-9);
+                double dy = std::fabs(gPoints[i].y - pen.y) / std::max(rY, 1e-9);
+                if (dx * dx + dy * dy <= 1.0) {
+                    gDragIndex = (int) i;
+                    return kOfxStatOK;   // a click on a point only grabs it
+                }
+            }
+        }
+
+        BBox bb = bboxOf(gPoints);
+        const bool ctrl = ctrlHeld();
+        const bool edgeMode = gEdgeEditMode || ctrl;
+
+        // ---- 2) Bounding-box resize handles ------------------------------
+        if (bb.valid && gPoints.size() >= 2) {
+            OfxPointD handles[8] = {
+                { bb.x0, bb.y0 }, { (bb.x0 + bb.x1) * 0.5, bb.y0 }, { bb.x1, bb.y0 },
+                { bb.x1, (bb.y0 + bb.y1) * 0.5 }, { bb.x1, bb.y1 }, { (bb.x0 + bb.x1) * 0.5, bb.y1 },
+                { bb.x0, bb.y1 }, { bb.x0, (bb.y0 + bb.y1) * 0.5 }
+            };
+            const double hRadX = 10.0 * scale[0] / std::max(std::fabs(gScaleX), 1e-9);
+            const double hRayY = 10.0 * scale[1] / std::max(std::fabs(gScaleY), 1e-9);
+            for (int i = 0; i < 8; ++i) {
+                double dx = std::fabs(handles[i].x - pen.x) / std::max(hRadX, 1e-9);
+                double dy = std::fabs(handles[i].y - pen.y) / std::max(hRayY, 1e-9);
+                if (dx * dx + dy * dy <= 1.0) {
+                    beginDrag(DM_Resize, pen, rawPen);
+                    gDragHandlePt = handles[i];
+                    // Opposite corner (or opposite edge midpoint for side handles).
+                    static const int oppIdx[8] = { 4, 5, 6, 7, 0, 1, 2, 3 };
+                    gDragOppPt = handles[oppIdx[i]];
+                    gDragMoveX = (i != 1 && i != 5);   // top/bottom-middle: width is fixed
+                    gDragMoveY = (i != 3 && i != 7);   // left/right-middle: height is fixed
+                    if (i == 1 || i == 5) { gDragOppPt.x = gDragHandlePt.x; }
+                    if (i == 3 || i == 7) { gDragOppPt.y = gDragHandlePt.y; }
+                    return kOfxStatOK;
+                }
+            }
+        }
+
+        // ---- 3) Edge move (diamond midpoint or anywhere near an edge) ----
+        if (edgeMode && gPoints.size() >= 2) {
+            double best = 1e300;
+            int bestEdge = -1;
+            const double radX = 12.0 * scale[0] / std::max(std::fabs(gScaleX), 1e-9);
+            const double radY = 12.0 * scale[1] / std::max(std::fabs(gScaleY), 1e-9);
+            const size_t n = gPoints.size();
+            const size_t nEdges = (n >= 3) ? n : 1;
+            for (size_t i = 0; i < nEdges; ++i) {
+                OfxPointD a = gPoints[i];
+                OfxPointD b = gPoints[(i + 1) % n];
+                double d2 = distSqToSegment(pen, a, b);
+                double tol = std::max(radX, radY);
+                if (d2 <= tol * tol && d2 < best) { best = d2; bestEdge = (int) i; }
+            }
+            if (bestEdge >= 0) {
+                beginDrag(DM_Edge, pen, rawPen);
+                gDragEdge = bestEdge;
+                return kOfxStatOK;
+            }
+        }
+
+        // ---- 4) Click inside the shape: move the whole shape -------------
+        if (gPoints.size() >= 3 && insidePolygon(gPoints, pen.x, pen.y)) {
+            beginDrag(DM_Move, pen, rawPen);
+            return kOfxStatOK;
+        }
+
+        // ---- 5) Click on/near an edge (no edge mode): add a point there --
+        if (gPoints.size() >= 2) {
+            const double rad = 12.0 * std::max(scale[0], scale[1]) /
+                               std::max(std::min(std::fabs(gScaleX), std::fabs(gScaleY)), 1e-9);
+            double best = rad * rad;
+            size_t insertAt = gPoints.size();
+            bool foundEdge = false;
+            const size_t n = gPoints.size();
+            const size_t nEdges = (n >= 3) ? n : 1;
+            for (size_t i = 0; i < nEdges; ++i) {
+                double d2 = distSqToSegment(pen, gPoints[i], gPoints[(i + 1) % n]);
+                if (d2 <= best) { best = d2; insertAt = i + 1; foundEdge = true; }
+            }
+            if (foundEdge) {
+                // Add the new point on that edge and grab it so it can be pulled right away.
+                bool used[kMaxPts] = {};
+                for (int s : gSlots)
+                    if (s >= 0 && s < kMaxPts) used[s] = true;
+                int freeSlot = -1;
+                for (int s = 0; s < kMaxPts; ++s)
+                    if (!used[s]) { freeSlot = s; break; }
+                if (freeSlot >= 0) {
+                    std::vector<int> newSlots = gSlots;
+                    newSlots.insert(newSlots.begin() + insertAt, freeSlot);
+                    std::string ord;
+                    for (size_t i = 0; i < newSlots.size(); ++i) {
+                        if (i) ord += ",";
+                        ord += std::to_string(newSlots[i]);
+                    }
+                    void *inst = nullptr;
+                    gPropHost->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &inst);
+                    if (inst)
+                        writeSlotPoint((OfxImageEffectHandle) inst, inArgs, freeSlot, pen, ord.c_str());
+                    // Keep the local copies in sync: PenMotion drags by index into these.
+                    gSlots = newSlots;
+                    gPoints.insert(gPoints.begin() + insertAt, pen);
+                    gDragIndex = (int) insertAt;   // grab the new point immediately
+                    return kOfxStatOK;
+                }
+                logLine("add point: all slots used");
+                return kOfxStatOK;
+            }
+        }
+
+        // ---- 6) Click on empty space: add a point (original behaviour) ---
+        {
             bool used[kMaxPts] = {};
             for (int s : gSlots)
                 if (s >= 0 && s < kMaxPts) used[s] = true;
@@ -353,61 +698,163 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                 logLine("add point: all slots used");
                 return kOfxStatOK;
             }
-
-            // Insert on the nearest edge within the grab radius, else append.
-            size_t n = gPoints.size();
-            size_t insertAt = n;
-            if (n >= 2) {
-                double best = radius * radius;
-                OfxPointD click = { pen[0], pen[1] };
-                for (size_t i = 0; i < n; ++i) {
-                    if (n == 2 && i == 1) break;   // two points: only one edge
-                    double d2 = distSqToSegment(click, gPoints[i], gPoints[(i + 1) % n]);
-                    if (d2 <= best) { best = d2; insertAt = i + 1; }
-                }
-            }
-
             std::vector<int> newSlots = gSlots;
-            newSlots.insert(newSlots.begin() + insertAt, freeSlot);
+            newSlots.push_back(freeSlot);
             std::string ord;
             for (size_t i = 0; i < newSlots.size(); ++i) {
                 if (i) ord += ",";
                 ord += std::to_string(newSlots[i]);
             }
-
             void *inst = nullptr;
             gPropHost->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &inst);
             if (inst)
-                writeSlotPoint((OfxImageEffectHandle) inst, inArgs, freeSlot,
-                               OfxPointD{ pen[0], pen[1] }, ord.c_str());
+                writeSlotPoint((OfxImageEffectHandle) inst, inArgs, freeSlot, pen, ord.c_str());
+            gSlots = newSlots;
+            gPoints.push_back(pen);
+            gDragIndex = (int) (newSlots.size() - 1);
             return kOfxStatOK;
         }
     }
 
     // ----------------------------------------------------------- PenMotion
-    if (strcmp(action, kOfxInteractActionPenMotion) == 0 && gDragIndex >= 0 && gDragIndex < (int) gPoints.size()) {
-        double pen[2] = { 0.0, 0.0 };
-        gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 0, &pen[0]);
-        gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 1, &pen[1]);
+    if (strcmp(action, kOfxInteractActionPenMotion) == 0) {
+        if (gDragMode == DM_None && gDragIndex < 0)
+            return kOfxStatReplyDefault;
 
-        {
-            double qx = pen[0] - gOffX - gCenX;
-            double qy = pen[1] - gOffY - gCenY;
-            gPoints[gDragIndex].x = gCenX + (qx * gRotCos + qy * gRotSin) / gScale;
-            gPoints[gDragIndex].y = gCenY + (-qx * gRotSin + qy * gRotCos) / gScale;
-        }
+        double penArr[2] = { 0.0, 0.0 };
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 0, &penArr[0]);
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 1, &penArr[1]);
+        OfxPointD rawPen{ penArr[0], penArr[1] };
 
         void *inst = nullptr;
         gPropHost->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &inst);
-        if (inst && gSlotMode && gDragIndex < (int) gSlots.size())
-            writeSlotPoint((OfxImageEffectHandle) inst, inArgs, gSlots[gDragIndex], gPoints[gDragIndex]);
+        if (!inst)
+            return kOfxStatReplyDefault;
+        OfxParamSetHandle paramSet = nullptr;
+        gEffectHost->getParamSet((OfxImageEffectHandle) inst, &paramSet);
+        if (!paramSet)
+            return kOfxStatReplyDefault;
+        double t = 0.0;
+        gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &t);
 
-        return kOfxStatOK;
+        if (gDragMode == DM_Point || (gDragMode == DM_None && gDragIndex >= 0)) {
+            // Dragging one control point (the original behaviour).
+            if (gDragIndex < 0 || gDragIndex >= (int) gPoints.size() || gDragIndex >= (int) gSlots.size())
+                return kOfxStatReplyDefault;
+            OfxPointD pen = displayToShape(rawPen);
+            gPoints[gDragIndex] = pen;
+            writeSlotPoint((OfxImageEffectHandle) inst, inArgs, gSlots[gDragIndex], pen);
+            return kOfxStatOK;
+        }
+
+        if (gDragMode == DM_Edge) {
+            const size_t n = gDragStartPoints.size();
+            if (n < 2 || gDragEdge < 0 || gDragEdge >= (int) n)
+                return kOfxStatReplyDefault;
+            OfxPointD pen = displayToShapeScaled(rawPen, gDragScaleX0, gDragScaleY0);
+            OfxPointD a0 = gDragStartPoints[gDragEdge];
+            OfxPointD b0 = gDragStartPoints[(gDragEdge + 1) % n];
+            double ex = b0.x - a0.x, ey = b0.y - a0.y;
+            double len = std::sqrt(ex * ex + ey * ey);
+            if (len <= 1e-12)
+                return kOfxStatReplyDefault;
+            double nx = -ey / len, ny = ex / len;          // unit normal
+            double d = (pen.x - gDragStartShape.x) * nx + (pen.y - gDragStartShape.y) * ny;
+            OfxPointD pa{ a0.x + nx * d, a0.y + ny * d };
+            OfxPointD pb{ b0.x + nx * d, b0.y + ny * d };
+            gParamHost->paramEditBegin(paramSet, "Move edge");
+            writePointRaw(paramSet, t, gSlots[gDragEdge], pa);
+            writePointRaw(paramSet, t, gSlots[(gDragEdge + 1) % n], pb);
+            setShapeKindCustom(paramSet);
+            gParamHost->paramEditEnd(paramSet);
+            return kOfxStatOK;
+        }
+
+        if (gDragMode == DM_Move) {
+            if (gFrameExt[0] <= 0.0 || gFrameExt[1] <= 0.0)
+                return kOfxStatReplyDefault;
+            double dxPct = ((rawPen.x - gDragStartRaw.x) / gFrameExt[0]) * 100.0;
+            double dyPct = ((rawPen.y - gDragStartRaw.y) / gFrameExt[1]) * 100.0;
+            if (shiftHeld()) {   // Shift: lock to the dominant axis
+                if (std::fabs(dxPct) >= std::fabs(dyPct)) dyPct = 0.0; else dxPct = 0.0;
+            }
+            gParamHost->paramEditBegin(paramSet, "Move shape");
+            setDoubleParamValue(paramSet, "offsetX", t, gDragOffXPct0 + dxPct);
+            setDoubleParamValue(paramSet, "offsetY", t, gDragOffYPct0 + dyPct);
+            gParamHost->paramEditEnd(paramSet);
+            return kOfxStatOK;
+        }
+
+        if (gDragMode == DM_Resize) {
+            const size_t n = gDragStartPoints.size();
+            if (n < 2)
+                return kOfxStatReplyDefault;
+            OfxPointD pen = displayToShapeScaled(rawPen, gDragScaleX0, gDragScaleY0);
+            BBox bb0 = bboxOf(gDragStartPoints);
+            if (!bb0.valid || bb0.x1 - bb0.x0 <= 1e-9 || bb0.y1 - bb0.y0 <= 1e-9)
+                return kOfxStatReplyDefault;
+
+            double fx = 1.0, fy = 1.0;
+            const double o0 = gDragOppPt.x, h0 = gDragHandlePt.x;
+            const double o0y = gDragOppPt.y, h0y = gDragHandlePt.y;
+            if (gDragMoveX && std::fabs(h0 - o0) > 1e-9) {
+                double nh = pen.x;
+                fx = (nh - o0) / (h0 - o0);
+                if (fx < 0.02) fx = 0.02;
+            }
+            const bool isCorner = gDragMoveX && gDragMoveY;
+            if (gDragMoveY && std::fabs(h0y - o0y) > 1e-9) {
+                double nh = pen.y;
+                fy = (nh - o0y) / (h0y - o0y);
+                if (fy < 0.02) fy = 0.02;
+            }
+            if (isCorner && (shiftHeld() || ctrlHeld())) {
+                double f = std::fabs(fx) >= std::fabs(fy) ? fx : fy;
+                fx = fy = f;
+            }
+
+            // Points: scale about the fixed opposite handle, in shape space.
+            std::vector<OfxPointD> newPts = gDragStartPoints;
+            for (OfxPointD &p : newPts) {
+                if (gDragMoveX) p.x = gDragOppPt.x + (p.x - gDragOppPt.x) * fx;
+                if (gDragMoveY) p.y = gDragOppPt.y + (p.y - gDragOppPt.y) * fy;
+            }
+
+            // Two ways to carry the resize:
+            //  - Width/Height at 100 (the usual case): scale the points about
+            //    the fixed opposite handle. Exact in shape space, works at any
+            //    rotation, and the sliders keep reading 100.
+            //  - Width/Height moved: scale the sliders instead. The points stay
+            //    put and Render's transform (uniform about the frame center)
+            //    does the work; the opposite-handle anchor then does not hold
+            //    exactly, but the size still follows the drag.
+            const bool slidersAt100 =
+                std::fabs(gDragWidthPct0 - 100.0) < 1e-9 && std::fabs(gDragHeightPct0 - 100.0) < 1e-9;
+
+            gParamHost->paramEditBegin(paramSet, "Resize shape");
+            if (slidersAt100) {
+                for (size_t i = 0; i < n && i < gSlots.size(); ++i)
+                    writePointRaw(paramSet, t, gSlots[i], newPts[i]);
+                setShapeKindCustom(paramSet);
+            } else {
+                // Sliders carry the resize (points untouched, geometry scales
+                // uniformly about the frame center exactly as Render does).
+                double newW = gDragWidthPct0, newH = gDragHeightPct0;
+                if (gDragMoveX) newW = std::max(1.0, std::min(1000.0, gDragWidthPct0 * fx));
+                if (gDragMoveY) newH = std::max(1.0, std::min(1000.0, gDragHeightPct0 * fy));
+                setDoubleParamValue(paramSet, "shapeWidth", t, newW);
+                setDoubleParamValue(paramSet, "shapeHeight", t, newH);
+            }
+            gParamHost->paramEditEnd(paramSet);
+            return kOfxStatOK;
+        }
+
+        return kOfxStatReplyDefault;
     }
 
     // --------------------------------------------------------------- PenUp
-    if (strcmp(action, kOfxInteractActionPenUp) == 0 && gDragIndex >= 0) {
-        gDragIndex = -1;
+    if (strcmp(action, kOfxInteractActionPenUp) == 0 && (gDragMode != DM_None || gDragIndex >= 0)) {
+        endDrag();
         return kOfxStatOK;
     }
     return kOfxStatReplyDefault;
