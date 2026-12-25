@@ -47,6 +47,9 @@ static bool   gControllerLabels = true;                   // names written on th
 static double gControllerSize = 100.0;                    // button bar size, percent
 static int    gControllerPos = 0;                         // 0 bottom-left of viewer, 1 below shape, 2 above shape
 static double gControllerOpacity = 90.0;                  // button bar opacity, percent
+static bool   gViewOriginValid = false;                   // viewer corner learned at current zoom?
+static double gViewOriginX = 0.0, gViewOriginY = 0.0;     // canonical coords of the viewer viewport's (0,0)
+static double gViewOriginPsX = 0.0, gViewOriginPsY = 0.0; // PixelScale when it was learned (zoom check)
 
 // What a drag grabbed (set on PenDown, used on PenMotion until PenUp).
 enum DragMode { DM_None, DM_Point, DM_Edge, DM_Move, DM_Resize, DM_Rotate };
@@ -227,6 +230,33 @@ static void setBoolParamValue(OfxParamSetHandle ps, const char *name, double tim
 // One small on-screen control button, in display (screen-trivial) space.
 struct OverlayRect { double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0; };
 
+// Learn the viewer viewport's bottom-left corner (canonical coords) from
+// a pen event: canonical = origin + viewportPx * pixelScale. The corner
+// in canonical coords depends on the current zoom, so the PixelScale at
+// learning time is stored too - after a mouse-wheel zoom the learned
+// corner is stale and overlayButtonRects falls back to the image corner
+// until the next pen event at the new zoom recalibrates it.
+static void cacheViewOrigin(OfxPropertySetHandle inArgs)
+{
+    double pen[2] = { 0.0, 0.0 }, ps[2] = { 1.0, 1.0 };
+    int vp[2] = { 0, 0 };
+    if (gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 0, &pen[0]) != kOfxStatOK ||
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 1, &pen[1]) != kOfxStatOK)
+        return;
+    if (gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 0, &vp[0]) != kOfxStatOK ||
+        gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 1, &vp[1]) != kOfxStatOK)
+        return;
+    gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &ps[0]);
+    gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &ps[1]);
+    if (ps[0] <= 0.0 || ps[1] <= 0.0)
+        return;
+    gViewOriginX = pen[0] - vp[0] * ps[0];
+    gViewOriginY = pen[1] - vp[1] * ps[1];
+    gViewOriginPsX = ps[0];
+    gViewOriginPsY = ps[1];
+    gViewOriginValid = true;
+}
+
 // The control-box panel: a 3x2 grid of black buttons (like the AI
 // Background Remover panel), anchored bottom-left of the viewer by
 // default; Controller position can move it below/above the shape.
@@ -256,12 +286,16 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx
     } else if (gControllerPos == 2) {   // above the shape (north), left-aligned
         x = b.x0;
         y = b.y1 + marginY;
-    } else {                            // image bottom-left corner: panel bottom
-                                        // aligned with the image bottom, right
-                                        // edge just inside the image, the rest
-                                        // extending left outside it (like the
-                                        // AI Background Remover panel). Unaffected
-                                        // by the shape's size or position.
+    } else if (gViewOriginValid && gViewOriginPsX > 0.0 &&
+               std::fabs(psx - gViewOriginPsX) / gViewOriginPsX < 0.02 &&
+               std::fabs(psy - gViewOriginPsY) / gViewOriginPsY < 0.02) {
+                                        // pinned to the viewer corner at this zoom
+        x = gViewOriginX + marginX;
+        y = gViewOriginY + marginY;
+    } else {                            // fallback (start-up, or just after a
+                                        // wheel zoom before the next click): the
+                                        // image's bottom-left corner, panel mostly
+                                        // outside to the left like the AI app panel
         x = 56.0 * psx * S - panelW;
         y = -2.0 * psy;
     }
@@ -939,6 +973,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
 
     // ------------------------------------------------------------- PenDown
     if (strcmp(action, kOfxInteractActionPenDown) == 0) {
+        cacheViewOrigin(inArgs);
         loadPolygonParam(inArgs);
 
         double penArr[2] = { 0.0, 0.0 };
