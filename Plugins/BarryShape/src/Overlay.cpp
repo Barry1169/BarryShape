@@ -40,6 +40,8 @@ static double gCenX = 0.0, gCenY = 0.0;                   // frame center the tr
 static double gFrameExt[2] = { 0.0, 0.0 };                // frame size, canonical units (0 = unknown)
 static double gRotCos = 1.0, gRotSin = 0.0;               // shape rotation
 static bool   gEdgeEditMode = false;                      // "Edge edit mode" Inspector checkbox
+static bool   gShowHandles = true;                        // bounding-box guides in the viewer
+static bool   gLockProp = false;                          // corner drags keep proportions
 
 // What a drag grabbed (set on PenDown, used on PenMotion until PenUp).
 enum DragMode { DM_None, DM_Point, DM_Edge, DM_Move, DM_Resize };
@@ -186,6 +188,121 @@ static void drawSquareHandle(OfxDrawContextHandle ctx, const OfxPointD &c, doubl
     gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, sq, 4);
 }
 
+// Set one boolean parameter (key at `time` when it already has keyframes,
+// otherwise a single constant - the same rule setDoubleParamValue uses).
+static void setBoolParamValue(OfxParamSetHandle ps, const char *name, double time, bool v)
+{
+    OfxParamHandle h = nullptr;
+    if (!ps || gParamHost->paramGetHandle(ps, name, &h, nullptr) != kOfxStatOK || !h)
+        return;
+    unsigned int nKeys = 0;
+    gParamHost->paramGetNumKeys(h, &nKeys);
+    if (nKeys > 0)
+        gParamHost->paramSetValueAtTime(h, time, v ? 1 : 0);
+    else
+        gParamHost->paramSetValue(h, v ? 1 : 0);
+}
+
+// One small on-screen control button, in display (screen-trivial) space.
+struct OverlayRect { double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0; };
+
+// The 3-button bar (edge mode / lock proportions / show guides) anchored
+// just above the top-left of the shape's on-screen bounds. Screen-aligned
+// even when the shape itself is rotated. pts are DISPLAY-space points.
+static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx, double psy,
+                               OverlayRect out[3])
+{
+    if (dispPts.empty() || psx <= 0.0 || psy <= 0.0)
+        return false;
+    BBox b = bboxOf(dispPts);
+    if (!b.valid)
+        return false;
+    const double bw = 26.0 * psx, bh = 18.0 * psy, gap = 4.0 * psx;
+    const double total = 3.0 * bw + 2.0 * gap;
+    double x = b.x0;
+    if (x < 4.0 * psx) x = 4.0 * psx;
+    if (gFrameExt[0] > 0.0 && x + total > gFrameExt[0] - 4.0 * psx)
+        x = std::max(4.0 * psx, gFrameExt[0] - 4.0 * psx - total);
+    double y = b.y0 - bh - 6.0 * psy;
+    if (y < 4.0 * psy) y = 4.0 * psy;
+    for (int i = 0; i < 3; ++i) {
+        out[i].x0 = x + i * (bw + gap);
+        out[i].x1 = out[i].x0 + bw;
+        out[i].y0 = y;
+        out[i].y1 = y + bh;
+    }
+    return true;
+}
+
+// Draw the button bar. Button 0 = edge-edit diamond, 1 = lock proportions
+// (two overlapping squares), 2 = show/hide guides (eye). The active state
+// shows as a cyan background; the bar itself is always drawn so a hidden
+// guide can be turned back on from the screen.
+static void drawOverlayButtons(OfxDrawContextHandle ctx, const OverlayRect r[3])
+{
+    const bool active[3] = { gEdgeEditMode, gLockProp, gShowHandles };
+    OfxRGBAColourF bgOn  = { 0.0f, 0.85f, 0.95f, 0.95f };
+    OfxRGBAColourF bgOff = { 0.95f, 0.95f, 0.95f, 0.88f };
+    OfxRGBAColourF ink   = { 0.08f, 0.08f, 0.10f, 1.0f };
+    for (int i = 0; i < 3; ++i) {
+        OfxPointD corners[2] = { { r[i].x0, r[i].y0 }, { r[i].x1, r[i].y1 } };
+        gDrawHost->setColour(ctx, active[i] ? &bgOn : &bgOff);
+        gDrawHost->draw(ctx, kOfxDrawPrimitiveRectangle, corners, 2);
+
+        OfxPointD border[4] = { { r[i].x0, r[i].y0 }, { r[i].x1, r[i].y0 },
+                                { r[i].x1, r[i].y1 }, { r[i].x0, r[i].y1 } };
+        gDrawHost->setColour(ctx, &ink);
+        gDrawHost->setLineWidth(ctx, 1.0f);
+        gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, border, 4);
+
+        double cx = (r[i].x0 + r[i].x1) * 0.5, cy = (r[i].y0 + r[i].y1) * 0.5;
+        double bw = r[i].x1 - r[i].x0, bh = r[i].y1 - r[i].y0;
+        if (i == 0) {                                   // diamond (edge)
+            double hw = bw * 0.30, hh = bh * 0.32;
+            OfxPointD d[4] = { { cx, cy - hh }, { cx + hw, cy }, { cx, cy + hh }, { cx - hw, cy } };
+            gDrawHost->setLineWidth(ctx, 1.5f);
+            gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, d, 4);
+        } else if (i == 1) {                            // two overlapping squares (lock aspect)
+            double s = bh * 0.22, ox = bw * 0.13;
+            for (int k = -1; k <= 1; k += 2) {
+                double ccx = cx + k * ox;
+                OfxPointD sq[4] = { { ccx - s, cy - s }, { ccx + s, cy - s },
+                                    { ccx + s, cy + s }, { ccx - s, cy + s } };
+                gDrawHost->setLineWidth(ctx, 1.5f);
+                gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, sq, 4);
+            }
+        } else {                                        // eye (guides)
+            double hw = bw * 0.34, hh = bh * 0.26;
+            OfxPointD d[4] = { { cx - hw, cy }, { cx, cy - hh }, { cx + hw, cy }, { cx, cy + hh } };
+            gDrawHost->setLineWidth(ctx, 1.5f);
+            gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, d, 4);
+            double s = bh * 0.08;
+            OfxPointD dot[4] = { { cx - s, cy - s }, { cx + s, cy - s }, { cx + s, cy + s }, { cx - s, cy + s } };
+            gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, dot, 4);
+        }
+    }
+}
+
+// One control point: a small filled dot (white, cyan rim; orange while dragged).
+static void drawPointMarker(OfxDrawContextHandle ctx, const OfxPointD &c, double rx, double ry, bool active)
+{
+    OfxPointD perim[8];
+    for (int i = 0; i < 8; ++i) {
+        double a = i * 3.14159265358979323846 / 4.0;
+        perim[i].x = c.x + rx * std::cos(a);
+        perim[i].y = c.y + ry * std::sin(a);
+    }
+    OfxRGBAColourF fill  = { 1.0f, 1.0f, 1.0f, 0.95f };
+    OfxRGBAColourF fillA = { 1.0f, 0.62f, 0.0f, 1.0f };
+    OfxRGBAColourF rim   = { 0.0f, 0.85f, 0.95f, 1.0f };
+    OfxRGBAColourF rimA  = { 0.25f, 0.12f, 0.0f, 1.0f };
+    gDrawHost->setColour(ctx, active ? &fillA : &fill);
+    gDrawHost->draw(ctx, kOfxDrawPrimitivePolygon, perim, 8);
+    gDrawHost->setColour(ctx, active ? &rimA : &rim);
+    gDrawHost->setLineWidth(ctx, 1.5f);
+    gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, perim, 8);
+}
+
 // Draw one small diamond handle (line loop), used for edge midpoints.
 static void drawDiamondHandle(OfxDrawContextHandle ctx, const OfxPointD &c, double half)
 {
@@ -330,6 +447,32 @@ static bool loadPolygonParam(OfxPropertySetHandle inArgs)
         gParamHost->paramGetValueAtTime(smp, t, &smv);
     gCornerSmooth = std::max(0.0, std::min(1.0, smv / 100.0));
 
+    // Overlay toggles: Edge edit mode checkbox, viewer guides, aspect lock.
+    gEdgeEditMode = false;
+    {
+        OfxParamHandle em = nullptr;
+        int emv = 0;
+        if (gParamHost->paramGetHandle(paramSet, "edgeEditMode", &em, nullptr) == kOfxStatOK && em)
+            gParamHost->paramGetValueAtTime(em, t, &emv);
+        gEdgeEditMode = (emv != 0);
+    }
+    gShowHandles = true;
+    {
+        OfxParamHandle sh = nullptr;
+        int shv = 1;
+        if (gParamHost->paramGetHandle(paramSet, "showHandles", &sh, nullptr) == kOfxStatOK && sh)
+            gParamHost->paramGetValueAtTime(sh, t, &shv);
+        gShowHandles = (shv != 0);
+    }
+    gLockProp = false;
+    {
+        OfxParamHandle lp = nullptr;
+        int lpv = 0;
+        if (gParamHost->paramGetHandle(paramSet, "lockProportions", &lp, nullptr) == kOfxStatOK && lp)
+            gParamHost->paramGetValueAtTime(lp, t, &lpv);
+        gLockProp = (lpv != 0);
+    }
+
     syncShapeTrack(paramSet);   // keep the text copy of the Shape dropdown's keyframes up to date
     gTrackActive = trackBlend(paramSet, t, ext[0], ext[1], gTrack);
     syncVisibility(paramSet, inst, gSlots);
@@ -420,17 +563,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
             ~ShiftGuard() { gPoints = saved; }
         } shiftGuard;
 
-        // Mark every point with a small cross.
         OfxRGBAColourF cyan = { 0.0f, 1.0f, 1.0f, 1.0f };
-        gDrawHost->setColour(ctx, &cyan);
-        gDrawHost->setLineWidth(ctx, 3.0f);
-        for (const OfxPointD &p : gPoints) {
-            OfxPointD cross[4] = {
-                { p.x - 15.0, p.y }, { p.x + 15.0, p.y },
-                { p.x, p.y - 15.0 }, { p.x, p.y + 15.0 }
-            };
-            gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, cross, 4);
-        }
 
         double pscale[2] = { 1.0, 1.0 };
         gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &pscale[0]);
@@ -440,12 +573,12 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
             // The rounded polygon, the same shape the render uses. The crosses stay on the control points.
             std::vector<OfxPointD> shown = gCornerMul.empty() ? roundCornersSmooth(gPoints, gCornerR, gCornerSmooth)
                                                               : roundCornersSmooth(gPoints, 100.0, gCornerSmooth, &gCornerMul);   // base 100 = each value is the radius itself
-            OfxRGBAColourF fill = { 0.0f, 1.0f, 1.0f, 0.3f };
+            OfxRGBAColourF fill = { 0.0f, 1.0f, 1.0f, 0.16f };
             gDrawHost->setColour(ctx, &fill);
             gDrawHost->setLineWidth(ctx, 2.0f);
             drawScanlineFill(ctx, shown, 2.0 * pscale[1]);
             gDrawHost->setColour(ctx, &cyan);
-            gDrawHost->setLineWidth(ctx, 3.0f);
+            gDrawHost->setLineWidth(ctx, 2.0f);
             gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, shown.data(), (int) shown.size());
         } else if (gPoints.size() == 2) {
             gDrawHost->draw(ctx, kOfxDrawPrimitiveLineStrip, gPoints.data(), 2);
@@ -456,7 +589,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
         // on each edge midpoint. Drawn in display space, so compute the
         // box from the shape-space points first (gPoints is currently in
         // display space inside the ShiftGuard).
-        if (gPoints.size() >= 2) {
+        if (gPoints.size() >= 2 && gShowHandles) {
             BBox sb;                              // shape-space bounds (pre-transform)
             {
                 std::vector<OfxPointD> shapePts = gPoints;
@@ -473,12 +606,33 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                 OfxPointD disp[9];
                 for (int i = 0; i < 9; ++i)
                     disp[i] = shapeToDisplay(c[i]);
-                OfxRGBAColourF boxCol = { 0.85f, 0.85f, 0.85f, 1.0f };
-                gDrawHost->setColour(ctx, &boxCol);
-                gDrawHost->setLineWidth(ctx, 1.0f);
-                gDrawHost->draw(ctx, kOfxDrawPrimitiveLineStrip, disp, 9);
 
-                double half = 8.0 * pscale[0];    // ~16 screen px square
+                // Faint dashed box (9px dash, 5px gap on screen).
+                {
+                    OfxPointD bc[4] = { disp[0], disp[2], disp[4], disp[6] };
+                    double avgPs = (pscale[0] + pscale[1]) * 0.5;
+                    double dash = 9.0 * avgPs, gap = 5.0 * avgPs;
+                    std::vector<OfxPointD> segs;
+                    for (int e = 0; e < 4; ++e) {
+                        OfxPointD a = bc[e], bpt = bc[(e + 1) % 4];
+                        double dx = bpt.x - a.x, dy = bpt.y - a.y;
+                        double len = std::sqrt(dx * dx + dy * dy);
+                        if (len <= 1e-9) continue;
+                        double ux = dx / len, uy = dy / len;
+                        for (double d0 = 0.0; d0 < len; d0 += dash + gap) {
+                            double d1 = std::min(d0 + dash, len);
+                            segs.push_back(OfxPointD{ a.x + ux * d0, a.y + uy * d0 });
+                            segs.push_back(OfxPointD{ a.x + ux * d1, a.y + uy * d1 });
+                        }
+                    }
+                    OfxRGBAColourF boxCol = { 0.78f, 0.82f, 0.88f, 0.85f };
+                    gDrawHost->setColour(ctx, &boxCol);
+                    gDrawHost->setLineWidth(ctx, 1.0f);
+                    if (segs.size() >= 2)
+                        gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, segs.data(), (int) segs.size());
+                }
+
+                double half = 5.0 * pscale[0];    // ~10 screen px square handle
                 OfxRGBAColourF hdFill = { 1.0f, 1.0f, 1.0f, 0.85f };
                 OfxRGBAColourF hdEdge = { 0.0f, 0.0f, 0.0f, 1.0f };
                 gDrawHost->setColour(ctx, &hdFill);
@@ -490,8 +644,10 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                 for (int i = 0; i < 8; ++i)
                     drawSquareHandle(ctx, disp[i], half);
 
-                // Diamond on every edge midpoint: the edge-move grab target.
-                if (gPoints.size() >= 3) {
+                // Diamonds on edge midpoints: only shown while edge editing is
+                // actually available (Edge edit mode on, or Ctrl held), so the
+                // normal view stays clean.
+                if (gPoints.size() >= 3 && (gEdgeEditMode || ctrlHeld())) {
                     gDrawHost->setColour(ctx, &hdFill);
                     gDrawHost->setLineWidth(ctx, 1.0f);
                     const size_t nn = gPoints.size();
@@ -502,6 +658,19 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                     }
                 }
             }
+        }
+
+        // Small dot on every control point (the dragged one turns orange).
+        for (size_t i = 0; i < gPoints.size(); ++i)
+            drawPointMarker(ctx, gPoints[i], 5.0 * pscale[0], 5.0 * pscale[1],
+                            gDragIndex == (int) i);
+
+        // Tiny on-screen control bar above the shape (always visible, even
+        // with the guides off, so they can be turned back on from here).
+        {
+            OverlayRect rects[3];
+            if (overlayButtonRects(gPoints, pscale[0], pscale[1], rects))
+                drawOverlayButtons(ctx, rects);
         }
 
         return kOfxStatOK;
@@ -532,6 +701,40 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                 // empty handled by ensureDefaultShape in loadPolygonParam.)
             }
             return kOfxStatOK;
+        }
+
+        // ---- 0) On-screen button bar -------------------------------------
+        // ◇ edge-edit mode, overlapping squares lock-proportions, eye guides.
+        // Clicking a button toggles its Inspector parameter and starts no drag.
+        {
+            std::vector<OfxPointD> dispPts = gPoints;
+            for (OfxPointD &p : dispPts)
+                p = shapeToDisplay(p);
+            OverlayRect rects[3];
+            if (overlayButtonRects(dispPts, scale[0], scale[1], rects)) {
+                for (int i = 0; i < 3; ++i) {
+                    if (rawPen.x >= rects[i].x0 && rawPen.x <= rects[i].x1 &&
+                        rawPen.y >= rects[i].y0 && rawPen.y <= rects[i].y1) {
+                        void *binst = nullptr;
+                        gPropHost->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &binst);
+                        if (binst) {
+                            OfxParamSetHandle bps = nullptr;
+                            gEffectHost->getParamSet((OfxImageEffectHandle) binst, &bps);
+                            double bt = 0.0;
+                            gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &bt);
+                            const char *names[3] = { "edgeEditMode", "lockProportions", "showHandles" };
+                            bool cur[3] = { gEdgeEditMode, gLockProp, gShowHandles };
+                            gParamHost->paramEditBegin(bps, "Viewer button");
+                            setBoolParamValue(bps, names[i], bt, !cur[i]);
+                            gParamHost->paramEditEnd(bps);
+                            logLine(i == 0 ? "viewer button: edge mode toggled"
+                                   : i == 1 ? "viewer button: lock proportions toggled"
+                                            : "viewer button: guides toggled");
+                        }
+                        return kOfxStatOK;
+                    }
+                }
+            }
         }
 
         // Alt held: delete the grabbed point by removing its slot from order. Never add one.
@@ -588,7 +791,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
         const bool edgeMode = gEdgeEditMode || ctrl;
 
         // ---- 2) Bounding-box resize handles ------------------------------
-        if (bb.valid && gPoints.size() >= 2) {
+        if (bb.valid && gPoints.size() >= 2 && gShowHandles) {
             OfxPointD handles[8] = {
                 { bb.x0, bb.y0 }, { (bb.x0 + bb.x1) * 0.5, bb.y0 }, { bb.x1, bb.y0 },
                 { bb.x1, (bb.y0 + bb.y1) * 0.5 }, { bb.x1, bb.y1 }, { (bb.x0 + bb.x1) * 0.5, bb.y1 },
@@ -808,7 +1011,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                 fy = (nh - o0y) / (h0y - o0y);
                 if (fy < 0.02) fy = 0.02;
             }
-            if (isCorner && (shiftHeld() || ctrlHeld())) {
+            if (isCorner && (shiftHeld() || ctrlHeld() || gLockProp)) {
                 double f = std::fabs(fx) >= std::fabs(fy) ? fx : fy;
                 fx = fy = f;
             }

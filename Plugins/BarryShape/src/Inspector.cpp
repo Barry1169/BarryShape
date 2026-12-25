@@ -309,6 +309,12 @@ OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*
     // dragging does the same thing temporarily. See Overlay.cpp.
     defineBool(ps, "edgeEditMode", "Edge edit mode", 0);
 
+    // Viewer overlay toggles, also reachable from the small on-screen button
+    // bar above the shape (see Overlay.cpp): show/hide the bounding-box
+    // guides, and lock width/height together while dragging a corner handle.
+    defineBool(ps, "showHandles", "Show viewer handles", 1);
+    defineBool(ps, "lockProportions", "Lock proportions while resizing", 0);
+
     // ---- Hidden: the overlay manages these ------------------------------
     // Order: which slots make the outline, in order, for example "0,1,2".
     {
