@@ -1,10 +1,13 @@
 @echo off
 setlocal EnableDelayedExpansion
-rem BarryShape: configure (if needed), build Release, stage the .ofx.bundle
-rem and install it into the OFX Plugins folder. Works from any checkout:
-rem every path is derived from this script's own folder.
+rem BarryShape standalone: configure (if needed), build Release, stage the
+rem .ofx.bundle and install it into the OFX Plugins folder. Every path is
+rem derived from this script's own folder, so it works both standalone
+rem (Plugins\BarryShape\build-install.bat) and as copied to the workspace
+rem root (build-install.bat, which builds all enabled plugins).
 rem Optional env vars:
-rem   OFX_SDK_DIR       path to the OpenFX SDK (default: ..\openfx next to this repo)
+rem   OFX_SDK_DIR       path to the OpenFX SDK (default: workspace OpenFX\SDK,
+rem                     then a legacy ..\openfx folder; see OpenFX\README.md)
 rem   OFX_PLUGIN_DIR    install parent folder (default: %CommonProgramFiles%\OFX\Plugins)
 
 set "PROJ=%~dp0"
@@ -35,6 +38,8 @@ if not exist "%BUNDLE_SRC%\Contents\Win64\BarryShape.ofx" (
     set "OFX_BIN="
     if exist "%PROJ%build\Release\BarryShape.ofx" set "OFX_BIN=%PROJ%build\Release\BarryShape.ofx"
     if not defined OFX_BIN if exist "%PROJ%build\BarryShape.ofx" set "OFX_BIN=%PROJ%build\BarryShape.ofx"
+    if not defined OFX_BIN if exist "%PROJ%build\Plugins\BarryShape\Release\BarryShape.ofx" set "OFX_BIN=%PROJ%build\Plugins\BarryShape\Release\BarryShape.ofx"
+    if not defined OFX_BIN if exist "%PROJ%build\Plugins\BarryShape\BarryShape.ofx" set "OFX_BIN=%PROJ%build\Plugins\BarryShape\BarryShape.ofx"
     if not defined OFX_BIN (
         echo ERROR: BarryShape.ofx not found under "%PROJ%build".
         goto fail

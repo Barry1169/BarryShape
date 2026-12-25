@@ -1,14 +1,31 @@
-# CMake build tree (contains the staged BarryShape.ofx.bundle too)
+# Build directories (workspace root build and per-plugin standalone builds;
+# CMake also stages each .ofx.bundle under <build>/bundle/)
 build/
+Plugins/*/build/
 
-# Built plugin binaries and test executables
+# Built plugin binaries, bundles and test executables
 *.ofx
 *.exe
 *.obj
+*.ofx.bundle/
 
-# Debug log written by the plugin when OFX_DEBUG_LOG is enabled
+# Distribution staging: packaged bundles are build outputs, not source
+Distribution/*
+!Distribution/README.md
+
+# OpenFX SDK: downloaded locally into OpenFX/SDK, shared by all plugins,
+# never committed (see OpenFX/README.md)
+OpenFX/SDK/*
+!OpenFX/SDK/.gitkeep
+
+# Debug logs written by plugins when their debug logging is enabled
 BarryShape.log
 log.txt
+*.log
 
-# Staged bundle copied next to a build tree by hand
-bundle/
+# Visual Studio per-user files (VS solution/projects are generated in build/)
+.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb

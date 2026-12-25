@@ -1,125 +1,131 @@
-# BarryShape
+# DaVinciPlugins
 
-An editable, keyframeable polygon shape layer for **DaVinci Resolve**,
-built as an OpenFX (OFX) image-effect plugin. Drop it on a clip and you get
-a shape (triangle by default) with fill/gradient, stroke, corner radius,
-feather, transform, per-corner radii, presets (triangle, rectangle, circle,
-star, heart, arrow) and shape-keyframe morphing.
-
-## Build
-
-You need:
-
-- **CMake** 3.15+
-- A C++ compiler — on Windows, **Visual Studio 2022** with
-  "Desktop development with C++" (x64)
-- The **OpenFX SDK headers**. Clone them next to this repo:
-
-  ```
-  git clone https://github.com/AcademySoftwareFoundation/openfx.git openfx
-  ```
-
-  (i.e. this repo at `...\BarryShape\` and the SDK at `...\openfx\`), or
-  point CMake at an SDK elsewhere with `-DOFX_SDK_DIR=<path>` /
-  the `OFX_SDK_DIR` environment variable.
-
-Then configure and build (64-bit is mandatory — Resolve and other current
-OFX hosts are 64-bit and silently ignore 32-bit plugins):
+Workspace for Barry's DaVinci Resolve **OpenFX plugins**, sharing one
+OpenFX SDK. Currently implemented: **BarryShape**. Planned: **BarryStroke**,
+**BarryRemoveBg**.
 
 ```
-cmake -S . -B build -A x64        # Windows/MSVC; drop -A x64 elsewhere
+DaVinciPlugins/
+|
++-- OpenFX/
+|   +-- SDK/                     shared OpenFX SDK (downloaded locally,
+|   |                            not committed; see OpenFX/README.md)
+|   |   +-- include/
+|   |   +-- Support/
+|   +-- README.md
+|
++-- Plugins/
+|   +-- BarryStroke/             planned (placeholder README only)
+|   +-- BarryShape/              implemented plugin
+|   |   +-- src/
+|   |   +-- resources/           Info.plist.in
+|   |   +-- tests/
+|   |   +-- CMakeLists.txt       builds standalone and in the workspace
+|   |   +-- build-install.bat    standalone build + install
+|   |   +-- README.md
+|   +-- BarryRemoveBg/           planned (placeholder README only)
+|
++-- Shared/
+|   +-- include/                 shared headers (empty for now)
+|   +-- src/                     shared sources (empty for now)
+|   +-- cmake/BarryOpenFXSDK.cmake   shared SDK lookup
+|   +-- README.md
+|
++-- build/                       generated (git-ignored)
++-- Distribution/                packaged bundles for release (git-ignored
+|                                except README.md)
++-- CMakeLists.txt               workspace build; enables BarryShape only
++-- build-install.bat            build all enabled plugins + install BarryShape
++-- .gitignore
++-- README.md
+```
+
+## Prerequisites
+
+- **Visual Studio 2022** with "Desktop development with C++" (x64), and
+  **CMake** 3.15+ (on Windows, use the "x64 Native Tools Command Prompt
+  for VS 2022", or pass `-G "Visual Studio 17 2022" -A x64`).
+- **OpenFX SDK** — one shared copy for all plugins, found in this order:
+  1. `-DOFX_SDK_DIR=<path>` on the CMake command line, or the
+     `OFX_SDK_DIR` environment variable (use this if you already have the
+     SDK downloaded somewhere);
+  2. `OpenFX/SDK/` in this workspace
+     (`git clone https://github.com/AcademySoftwareFoundation/openfx.git OpenFX/SDK`);
+  3. a legacy `openfx` folder next to this workspace folder.
+  See `OpenFX/README.md`.
+
+## Build (Visual Studio 2022)
+
+From the workspace root, in an x64 Native Tools prompt (or any prompt with
+`cmake` in PATH):
+
+```
+cmake -S . -B build -A x64
 cmake --build build --config Release
+ctest --test-dir build --config Release
 ```
 
-Running:
-
-```
-ctest --test-dir build            # standalone maths tests (no Resolve needed)
-```
-
-The build stages a ready-to-install plugin bundle:
+This generates a Visual Studio solution in `build/` (`DaVinciPlugins.sln`)
+with the **BarryShape** project (plus its maths tests). Each build stages:
 
 ```
 build/bundle/BarryShape.ofx.bundle/
     Contents/Info.plist
-    Contents/Win64/BarryShape.ofx        (Contents/MacOS or Contents/Linux elsewhere)
+    Contents/Win64/BarryShape.ofx
 ```
 
-## Install
+## Install in DaVinci Resolve
 
-Windows, from this folder:
+Windows, one click from the workspace root:
 
 ```
 build-install.bat
 ```
 
-That configures (if needed), builds Release, and copies the bundle to
-`%CommonProgramFiles%\OFX\Plugins\BarryShape.ofx.bundle`
-(`C:\Program Files\Common Files\OFX\Plugins\...`).
-Override with the `OFX_PLUGIN_DIR` environment variable.
+It configures if needed, builds Release, and copies
+`build\bundle\BarryShape.ofx.bundle` to
+`%CommonProgramFiles%\OFX\Plugins\` (`C:\Program Files\Common Files\OFX\Plugins\`).
+Then **restart DaVinci Resolve** (OFX plugins are scanned at startup only)
+and find **BarryShape** under Effects > OFX > BarryOFXPlugin.
 
-Manually, copy `BarryShape.ofx.bundle` into your host's OFX Plugins folder:
+Or copy the bundle manually into your host's OFX Plugins folder
+(Resolve/Windows as above; macOS `/Library/OFX/Plugins/`;
+Linux `/usr/OFX/Plugins/`). Details: `Plugins/BarryShape/README.md`.
 
-| Host/OS | Folder |
-| --- | --- |
-| Resolve / Windows | `C:\Program Files\Common Files\OFX\Plugins\` |
-| Resolve / macOS | `/Library/OFX/Plugins/` (or `~/Library/OFX/Plugins/`) |
-| Linux (Resolve/Nuke) | `/usr/OFX/Plugins/` (or `~/.local/OFX/Plugins/`) |
+## Building one plugin standalone
 
-**Restart the host after installing.** Resolve (and most OFX hosts) scan
-for plugins only at startup, so a plugin installed while Resolve is running
-will not appear until you quit and relaunch it.
+Every plugin keeps its own `CMakeLists.txt` and can be configured on its
+own (same SDK lookup, same staged bundle under its build folder):
 
-## Use
+```
+cmake -S Plugins/BarryShape -B build-barry -A x64
+cmake --build build-barry --config Release
+```
 
-1. In Resolve's **Effects** library open **OFX > BarryOFXPlugin** and drag
-   **BarryShape** onto a clip (or use it as a node effect in Fusion).
-2. A green triangle appears. Pick another preset in the **Shape** dropdown,
-   or switch it to **Custom** and click in the viewer to add points
-   (click a point and drag to move it; Alt-click a point to delete it —
-   Windows; in Resolve, edit the raw points under **Points (advanced)**).
-3. Adjust Fill/Stroke/Corner radius/Transform in the Inspector.
-   Keyframe the Shape dropdown (Auto Key on) to morph between presets.
+`Plugins/BarryShape/build-install.bat` does this plus the install step.
 
-## Troubleshooting
+## Adding a new plugin
 
-**BarryShape does not appear in Resolve at all**
+1. Create `Plugins/<Name>/` following the BarryShape layout
+   (`src/`, `resources/Info.plist.in`, `CMakeLists.txt`, `README.md`).
+   The plugin `CMakeLists.txt` must work both standalone and via
+   `add_subdirectory()` — copy BarryShape's structure and use the shared
+   helper `Shared/cmake/BarryOpenFXSDK.cmake` for the SDK lookup.
+2. Enable it in workspace builds (nothing else changes):
 
-- Restart Resolve after installing (see above).
-- Check the bundle layout really is
-  `BarryShape.ofx.bundle\Contents\Win64\BarryShape.ofx` **plus**
-  `Contents\Info.plist` — a bare `.ofx` file dropped in the Plugins folder
-  is ignored.
-- Make sure you built **64-bit** (`-A x64` on Windows) and picked up the
-  newest build: delete any older `BarryShape.ofx.bundle` in the Plugins
-  folder before re-installing.
-- Run `build-install.bat` in this repo instead of copying files by hand;
-  it derives every path from its own location.
+   ```
+   cmake -S . -B build -A x64 -DBARRY_ENABLED_PLUGINS="BarryShape;<Name>"
+   cmake --build build --config Release
+   ```
 
-**It appears but draws nothing**
+   (`BARRY_ENABLED_PLUGINS` in the root `CMakeLists.txt` defaults to
+   `BarryShape` only. BarryStroke/BarryRemoveBg are placeholder folders
+   until their plugins are written.)
 
-- A new effect shows a triangle — if you cleared the shape, re-pick one in
-  the Shape dropdown.
-- Turn on the debug log to see what the host reports: set `OFX_DEBUG_LOG`
-  to `1` in `src/Host.cpp`, rebuild/reinstall, restart Resolve, then look
-  for `BarryShape.log` in your `%TEMP%` folder.
+## Notes / status
 
-**Build errors**
-
-- *"OpenFX SDK headers not found"* — clone the SDK as above or pass
-  `-DOFX_SDK_DIR=<path>`.
-- *"must be built as 64-bit"* — reconfigure with `-A x64` (Windows).
-
-## Layout
-
-| File | What it does |
-| --- | --- |
-| `src/Plugin.cpp` | Plugin identity (`OfxGetPlugin`) and action dispatch |
-| `src/Inspector.cpp` | Parameter definitions and show/hide logic |
-| `src/Overlay.cpp` | Viewer overlay (draw, click, drag) |
-| `src/ShapeData.cpp` | Points/order/presets storage, frame-size lookup |
-| `src/FrameParams.cpp` | Reads all plain parameters once per frame |
-| `src/Render.cpp` | The per-pixel render loop |
-| `src/*.h` (Fill, Gradient, Rounding, Morph, MaskRow, …) | Pure maths, no OpenFX types — covered by `tests/` |
-| `packaging/Info.plist.in` | Bundle `Info.plist` template |
-| `build-install.bat` | Windows one-click build + install |
+- BarryShape functionality is unchanged by this reorganization; only file
+  locations and CMake wiring moved (`git mv`, history preserved).
+- No code lives in `Shared/include`/`Shared/src` yet — extract shared code
+  there only when a second plugin needs it (see `Shared/README.md`).
+- The OpenFX SDK and all build outputs/bundles are git-ignored.
