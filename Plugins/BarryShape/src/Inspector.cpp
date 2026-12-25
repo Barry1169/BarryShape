@@ -304,16 +304,21 @@ OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*
     // Transparent background: on = the shape alone on transparent. Off = the shape is drawn over the clip.
     defineBool(ps, "bgTransparent", "Transparent background", 0);
 
-    // Edge edit mode: on = dragging near an edge in the viewer moves that whole edge
-    // (both its points, sliding along the edge normal). Off = holding Ctrl while
-    // dragging does the same thing temporarily. See Overlay.cpp.
-    defineBool(ps, "edgeEditMode", "Edge edit mode", 0);
-
-    // Viewer overlay toggles, also reachable from the small on-screen button
-    // bar above the shape (see Overlay.cpp): show/hide the bounding-box
-    // guides, and lock width/height together while dragging a corner handle.
-    defineBool(ps, "showHandles", "Show viewer handles", 1);
-    defineBool(ps, "lockProportions", "Lock proportions while resizing", 0);
+    // ---- Viewer controls --------------------------------------------------
+    // Everything about the on-screen controller: the three mode toggles are
+    // also the buttons on the little bar in the viewer (bottom-left by
+    // default), and the sliders below adjust that bar itself. See Overlay.cpp.
+    // Edge edit mode: on = dragging near an edge in the viewer moves that whole
+    // edge. Off = holding Ctrl while dragging does the same thing temporarily.
+    defineGroup(ps, "viewerGroup", "Viewer controls", 0);
+    defineBool(ps, "edgeEditMode", "Edge edit mode", 0, "viewerGroup");
+    defineBool(ps, "lockProportions", "Lock proportions while resizing", 0, "viewerGroup");
+    defineBool(ps, "showHandles", "Show viewer handles", 1, "viewerGroup");
+    defineBool(ps, "controllerLabels", "Show button names", 1, "viewerGroup");
+    defineDouble(ps, "controllerSize", "Controller size (%)", 100.0, 50.0, 200.0, 50.0, 150.0, "viewerGroup");
+    defineChoice(ps, "controllerPos", "Controller position",
+                 { "Bottom left", "Below shape", "Above shape" }, 0, false, "viewerGroup");
+    defineDouble(ps, "controllerOpacity", "Controller opacity (%)", 90.0, 20.0, 100.0, 20.0, 100.0, "viewerGroup");
 
     // ---- Hidden: the overlay manages these ------------------------------
     // Order: which slots make the outline, in order, for example "0,1,2".
