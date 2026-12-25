@@ -453,7 +453,7 @@ static void drawPointMarker(OfxDrawContextHandle ctx, const OfxPointD &c, double
     }
     OfxRGBAColourF fill  = { 1.0f, 1.0f, 1.0f, 0.95f };
     OfxRGBAColourF fillA = { 1.0f, 0.62f, 0.0f, 1.0f };
-    OfxRGBAColourF rim   = { 0.0f, 0.85f, 0.95f, 1.0f };
+    OfxRGBAColourF rim   = { 0.62f, 0.64f, 0.68f, 1.0f };
     OfxRGBAColourF rimA  = { 0.25f, 0.12f, 0.0f, 1.0f };
     gDrawHost->setColour(ctx, active ? &fillA : &fill);
     gDrawHost->draw(ctx, kOfxDrawPrimitivePolygon, perim, 8);
@@ -800,7 +800,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                 // Solid light-gray box, like Resolve's own transform controller.
                 {
                     OfxPointD bc[4] = { disp[0], disp[2], disp[4], disp[6] };
-                    OfxRGBAColourF boxCol = { 0.85f, 0.87f, 0.90f, 0.95f };
+                    OfxRGBAColourF boxCol = { 0.55f, 0.57f, 0.62f, 0.95f };
                     gDrawHost->setColour(ctx, &boxCol);
                     gDrawHost->setLineWidth(ctx, 1.0f);
                     gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, bc, 4);
@@ -808,7 +808,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
 
                 double half = 5.0 * pscale[0];    // ~10 screen px square handle
                 OfxRGBAColourF hdFill = { 0.06f, 0.06f, 0.08f, 0.96f };
-                OfxRGBAColourF hdEdge = { 0.92f, 0.92f, 0.94f, 1.0f };
+                OfxRGBAColourF hdEdge = { 0.62f, 0.64f, 0.68f, 1.0f };
                 gDrawHost->setColour(ctx, &hdFill);
                 gDrawHost->setLineWidth(ctx, 1.0f);
                 for (int i = 0; i < 8; ++i)
@@ -847,7 +847,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                         double avgPs = (pscale[0] + pscale[1]) * 0.5;
                         OfxPointD rot = rotationHandleDisplay(centerDisp, disp[1], avgPs);
                         OfxPointD stem[2] = { disp[1], rot };
-                        OfxRGBAColourF stemCol = { 0.85f, 0.87f, 0.90f, 0.95f };
+                        OfxRGBAColourF stemCol = { 0.55f, 0.57f, 0.62f, 0.95f };
                         gDrawHost->setColour(ctx, &stemCol);
                         gDrawHost->setLineWidth(ctx, 1.0f);
                         gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, stem, 2);
