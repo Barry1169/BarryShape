@@ -1,6 +1,14 @@
+# CMake build tree (contains the staged BarryShape.ofx.bundle too)
 build/
-log.txt
+
+# Built plugin binaries and test executables
 *.ofx
 *.exe
 *.obj
-bundle/**/*.cpp
+
+# Debug log written by the plugin when OFX_DEBUG_LOG is enabled
+BarryShape.log
+log.txt
+
+# Staged bundle copied next to a build tree by hand
+bundle/

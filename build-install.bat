@@ -1,25 +1,66 @@
 @echo off
-setlocal
-set PROJ=D:\DavinciCoding\OpenfxProject\MyFirstPlugin
-set DEST=C:\Program Files\Common Files\OFX\Plugins\BarryShape.ofx.bundle
+setlocal EnableDelayedExpansion
+rem BarryShape: configure (if needed), build Release, stage the .ofx.bundle
+rem and install it into the OFX Plugins folder. Works from any checkout:
+rem every path is derived from this script's own folder.
+rem Optional env vars:
+rem   OFX_SDK_DIR       path to the OpenFX SDK (default: ..\openfx next to this repo)
+rem   OFX_PLUGIN_DIR    install parent folder (default: %CommonProgramFiles%\OFX\Plugins)
 
-echo [1/4] Building Release...
-cmake --build "%PROJ%\build" --config Release
+set "PROJ=%~dp0"
+set "BUNDLE_SRC=%PROJ%build\bundle\BarryShape.ofx.bundle"
+
+if not defined OFX_PLUGIN_DIR set "OFX_PLUGIN_DIR=%CommonProgramFiles%\OFX\Plugins"
+set "DEST=%OFX_PLUGIN_DIR%\BarryShape.ofx.bundle"
+
+set "SDK_ARG="
+if defined OFX_SDK_DIR set "SDK_ARG=-DOFX_SDK_DIR=%OFX_SDK_DIR%"
+
+echo [1/5] Configuring...
+if not exist "%PROJ%build\CMakeCache.txt" (
+    cmake -S "%PROJ%" -B "%PROJ%build" -A x64 %SDK_ARG%
+    if errorlevel 1 goto fail
+) else (
+    echo     build folder already configured, skipping.
+)
+
+echo [2/5] Building Release...
+cmake --build "%PROJ%build" --config Release
 if errorlevel 1 goto fail
 
-echo [2/4] Staging into the bundle...
-copy /Y "%PROJ%\build\Release\BarryShape.ofx" "%PROJ%\bundle\BarryShape.ofx.bundle\Contents\Win64\" >nul
+echo [3/5] Staging into the bundle...
+rem CMake's POST_BUILD step normally stages this already; build it here too
+rem in case an older build folder produced only the bare .ofx.
+if not exist "%BUNDLE_SRC%\Contents\Win64\BarryShape.ofx" (
+    set "OFX_BIN="
+    if exist "%PROJ%build\Release\BarryShape.ofx" set "OFX_BIN=%PROJ%build\Release\BarryShape.ofx"
+    if not defined OFX_BIN if exist "%PROJ%build\BarryShape.ofx" set "OFX_BIN=%PROJ%build\BarryShape.ofx"
+    if not defined OFX_BIN (
+        echo ERROR: BarryShape.ofx not found under "%PROJ%build".
+        goto fail
+    )
+    mkdir "%BUNDLE_SRC%\Contents\Win64" 2>nul
+    copy /Y "!OFX_BIN!" "%BUNDLE_SRC%\Contents\Win64\BarryShape.ofx" >nul
+    if errorlevel 1 goto fail
+    if not exist "%BUNDLE_SRC%\Contents\Info.plist" (
+        echo ERROR: Info.plist missing from the bundle. Re-run CMake configure.
+        goto fail
+    )
+)
+
+echo [4/5] Installing into "%DEST%"...
+if not exist "%OFX_PLUGIN_DIR%" mkdir "%OFX_PLUGIN_DIR%"
+if errorlevel 1 goto fail
+xcopy /E /I /Y "%BUNDLE_SRC%" "%DEST%" >nul
 if errorlevel 1 goto fail
 
-echo [3/4] Installing into Program Files...
-xcopy /E /I /Y "%PROJ%\bundle\BarryShape.ofx.bundle" "%DEST%"
-if errorlevel 1 goto fail
-
-echo [4/4] Clearing the old log...
-if exist "%PROJ%\log.txt" del "%PROJ%\log.txt"
+echo [5/5] Clearing the old debug log...
+if exist "%TEMP%\BarryShape.log" del "%TEMP%\BarryShape.log"
 
 echo.
-echo DONE: built, staged and installed.
+echo DONE: built, staged and installed to "%DEST%".
+echo Restart DaVinci Resolve - it only scans OFX plugins at startup -
+echo then find BarryShape under Effects ^> OFX ^> BarryOFXPlugin.
 exit /b 0
 
 :fail

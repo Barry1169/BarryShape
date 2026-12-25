@@ -9,13 +9,53 @@
 #include <string>
 
 // ---------------------------------------------------------------------------
+// Frame size. ProjectExtent is the documented source, but hosts are not
+// obliged to fill it in on every action (Resolve often reports 0,0). For a
+// Filter effect the region of definition defaults to the Source clip's RoD,
+// so ask the clips next. All shape maths needs only a *size* (fractions and
+// percents of the frame), never the RoD origin, which is (0,0) at project size.
+// ---------------------------------------------------------------------------
+bool frameExtent(OfxImageEffectHandle effect, double time, double ext[2])
+{
+    ext[0] = ext[1] = 0.0;
+    if (!effect || !gEffectHost || !gPropHost)
+        return false;
+
+    OfxPropertySetHandle eprops = nullptr;
+    if (gEffectHost->getPropertySet(effect, &eprops) == kOfxStatOK && eprops) {
+        gPropHost->propGetDouble(eprops, kOfxImageEffectPropProjectExtent, 0, &ext[0]);
+        gPropHost->propGetDouble(eprops, kOfxImageEffectPropProjectExtent, 1, &ext[1]);
+        if (ext[0] > 0.0 && ext[1] > 0.0)
+            return true;
+    }
+
+    if (gEffectHost->clipGetRegionOfDefinition) {
+        const char *names[2] = { kOfxImageEffectSimpleSourceClipName, kOfxImageEffectOutputClipName };
+        for (const char *nm : names) {
+            OfxImageClipHandle clip = nullptr;
+            if (gEffectHost->clipGetHandle(effect, nm, &clip, nullptr) != kOfxStatOK || !clip)
+                continue;
+            OfxRectD rod = { 0.0, 0.0, 0.0, 0.0 };
+            if (gEffectHost->clipGetRegionOfDefinition(clip, time, &rod) == kOfxStatOK) {
+                ext[0] = rod.x2 - rod.x1;
+                ext[1] = rod.y2 - rod.y1;
+                if (ext[0] > 0.0 && ext[1] > 0.0)
+                    return true;
+            }
+        }
+    }
+    ext[0] = ext[1] = 0.0;
+    return false;
+}
+
+// ---------------------------------------------------------------------------
 // Custom corners: the radius of point slot s lives in the pair parameter "crp<s/2>",
 // component s % 2. Two corners share one row of two number boxes.
 // ---------------------------------------------------------------------------
 static bool cornerPairHandle(OfxParamSetHandle ps, int slot, OfxParamHandle &h)
 {
     char nm[16];
-    sprintf_s(nm, sizeof(nm), "crp%d", slot / 2);
+    snprintf(nm, sizeof(nm), "crp%d", slot / 2);
     h = nullptr;
     return gParamHost->paramGetHandle(ps, nm, &h, nullptr) == kOfxStatOK && h;
 }
@@ -54,7 +94,7 @@ static void setAllCornerRadii(OfxParamSetHandle ps, double value)
 {
     for (int k = 0; k < kMaxPts / 2; ++k) {
         char nm[16];
-        sprintf_s(nm, sizeof(nm), "crp%d", k);
+        snprintf(nm, sizeof(nm), "crp%d", k);
         OfxParamHandle h = nullptr;
         if (gParamHost->paramGetHandle(ps, nm, &h, nullptr) == kOfxStatOK && h) {
             clearParamKeys(h);
@@ -85,7 +125,7 @@ bool readSlotPoints(OfxParamSetHandle paramSet, double time, std::vector<OfxPoin
         s = end;
         if (idx >= 0 && idx < kMaxPts) {
             char nm[16];
-            sprintf_s(nm, sizeof(nm), "pt%d", (int) idx);
+            snprintf(nm, sizeof(nm), "pt%d", (int) idx);
             OfxParamHandle ph = nullptr;
             double v[2] = { 0.5, 0.5 };
             if (gParamHost->paramGetHandle(paramSet, nm, &ph, nullptr) == kOfxStatOK && ph) {
@@ -155,22 +195,24 @@ void clearParamKeys(OfxParamHandle ph)
 void writeSlotPoint(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs,
                     int slot, const OfxPointD &p, const char *newOrder)
 {
-    OfxPropertySetHandle eprops = nullptr;
-    double ext[2] = { 0.0, 0.0 };
-    gEffectHost->getPropertySet(effect, &eprops);
-    gPropHost->propGetDouble(eprops, kOfxImageEffectPropProjectExtent, 0, &ext[0]);
-    gPropHost->propGetDouble(eprops, kOfxImageEffectPropProjectExtent, 1, &ext[1]);
-    if (ext[0] <= 0.0 || ext[1] <= 0.0 || slot < 0 || slot >= kMaxPts)
+    if (slot < 0 || slot >= kMaxPts)
         return;
 
     double t = 0.0;
-    gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &t);
+    if (inArgs)
+        gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &t);
+
+    double ext[2] = { 0.0, 0.0 };
+    if (!frameExtent(effect, t, ext)) {
+        logLine("slot write: frame size unknown, point not written");
+        return;
+    }
 
     OfxParamSetHandle paramSet = nullptr;
     gEffectHost->getParamSet(effect, &paramSet);
 
     char nm[16];
-    sprintf_s(nm, sizeof(nm), "pt%d", slot);
+    snprintf(nm, sizeof(nm), "pt%d", slot);
     OfxParamHandle ph = nullptr;
     if (gParamHost->paramGetHandle(paramSet, nm, &ph, nullptr) != kOfxStatOK || !ph)
         return;
@@ -206,7 +248,7 @@ void writeSlotPoint(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs,
 
     if (st != kOfxStatOK) {
         char line[96];
-        sprintf_s(line, sizeof(line), "slot write FAILED: slot %d status %d", slot, (int) st);
+        snprintf(line, sizeof(line), "slot write FAILED: slot %d status %d", slot, (int) st);
         logLine(line);
     }
 }
@@ -226,23 +268,27 @@ void writeOrderOnly(OfxImageEffectHandle effect, const char *newOrder)
 
     if (st != kOfxStatOK) {
         char line[96];
-        sprintf_s(line, sizeof(line), "order write FAILED: status %d", (int) st);
+        snprintf(line, sizeof(line), "order write FAILED: status %d", (int) st);
         logLine(line);
     }
 }
 
 void applyShapeTemplate(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs, int kind)
 {
-    OfxPropertySetHandle eprops = nullptr;
+    double t = 0.0;
+    if (inArgs)
+        gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &t);
+
     double ext[2] = { 0.0, 0.0 };
-    gEffectHost->getPropertySet(effect, &eprops);
-    gPropHost->propGetDouble(eprops, kOfxImageEffectPropProjectExtent, 0, &ext[0]);
-    gPropHost->propGetDouble(eprops, kOfxImageEffectPropProjectExtent, 1, &ext[1]);
-    if (ext[0] <= 0.0 || ext[1] <= 0.0)
-        return;
+    const bool haveExt = frameExtent(effect, t, ext);
+    if (!haveExt)
+        // Last resort: the preset points are fractions, so they only need the
+        // frame aspect. Square aspect still shows the shape (stretched on a
+        // wide frame) instead of silently applying nothing at all.
+        logLine("template: frame size unknown, using square aspect");
 
     // The preset points come from ShapeTemplates.h (pure maths, tested on its own).
-    ShapeTemplate<OfxPointD> tpl = makeTemplate<OfxPointD>(kind, ext[1] / ext[0]);
+    ShapeTemplate<OfxPointD> tpl = makeTemplate<OfxPointD>(kind, haveExt ? ext[1] / ext[0] : 1.0);
     if (tpl.pts.empty())
         return;
     const std::vector<OfxPointD> &f = tpl.pts;   // fractions of the frame
@@ -257,7 +303,7 @@ void applyShapeTemplate(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
     std::string ord;
     for (size_t i = 0; i < f.size(); ++i) {
         char nm[16];
-        sprintf_s(nm, sizeof(nm), "pt%d", (int) i);
+        snprintf(nm, sizeof(nm), "pt%d", (int) i);
         OfxParamHandle ph = nullptr;
         if (gParamHost->paramGetHandle(paramSet, nm, &ph, nullptr) != kOfxStatOK || !ph)
             continue;
@@ -295,13 +341,13 @@ void applyShapeTemplate(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
 
     {
         char dl[128];
-        sprintf_s(dl, sizeof(dl), "template %d: point write fails %d, radius write fails %d, order status %d",
+        snprintf(dl, sizeof(dl), "template %d: point write fails %d, radius write fails %d, order status %d",
                   kind, ptFails, crFails, (int) ost);
         logLine(dl);
     }
     if (ost != kOfxStatOK) {
         char tl[96];
-        sprintf_s(tl, sizeof(tl), "template write FAILED: kind %d status %d", kind, (int) ost);
+        snprintf(tl, sizeof(tl), "template write FAILED: kind %d status %d", kind, (int) ost);
         logLine(tl);
     }
 }
@@ -356,7 +402,7 @@ void shiftCornerRadii(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs)
     gParamHost->paramEditBegin(paramSet, "Corner radius");
     for (int k = 0; k < kMaxPts / 2; ++k) {
         char nm[16];
-        sprintf_s(nm, sizeof(nm), "crp%d", k);
+        snprintf(nm, sizeof(nm), "crp%d", k);
         OfxParamHandle rh = nullptr;
         if (gParamHost->paramGetHandle(paramSet, nm, &rh, nullptr) != kOfxStatOK || !rh)
             continue;
@@ -547,12 +593,7 @@ void ensureDefaultShape(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
         gParamHost->paramGetValue(dh, &done);
     {
         char dl[128];
-        sprintf_s(dl, sizeof(dl), "default shape check: order empty, kind %d, done %d", kind, done);
-        logLine(dl);
-    }
-    {
-        char dl[128];
-        sprintf_s(dl, sizeof(dl), "default shape check: order empty, kind %d, done %d", kind, done);
+        snprintf(dl, sizeof(dl), "default shape check: order empty, kind %d, done %d", kind, done);
         logLine(dl);
     }
     if (kind != 1 || done != 0)                   // only: dropdown on Triangle, nothing loaded yet

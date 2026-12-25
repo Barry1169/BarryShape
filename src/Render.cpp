@@ -2,14 +2,12 @@
 #include "Render.h"
 #include "FrameParams.h"
 #include "ShapeData.h"
-#include "Geometry.h"
 #include "MaskRow.h"
 #include "Fill.h"
 #include "Gradient.h"
 #include "Rounding.h"
 #include "Morph.h"
 #include "ShapeTemplates.h"
-#include "PixelRows.h"
 #include <cstdio>
 #include <cstring>
 #include <cstddef>
@@ -43,17 +41,28 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs)
     gEffectHost->getParamSet(effect, &paramSet);
     const FrameParams fp = readFrameParams(paramSet, time);
 
-    // Frame size in canonical units (Resolve shrinks it in proxy modes).
-    OfxPropertySetHandle effProps = nullptr;
+    // Frame size in canonical units. ProjectExtent first, then the clips' region
+    // of definition (see frameExtent in ShapeData.cpp): hosts that leave
+    // ProjectExtent at (0,0) used to make every shape vanish here.
     double ext[2] = { 0.0, 0.0 };
-    gEffectHost->getPropertySet(effect, &effProps);
-    gPropHost->propGetDouble(effProps, kOfxImageEffectPropProjectExtent, 0, &ext[0]);
-    gPropHost->propGetDouble(effProps, kOfxImageEffectPropProjectExtent, 1, &ext[1]);
+    frameExtent(effect, time, ext);
 
     OfxPropertySetHandle srcImg = nullptr, dstImg = nullptr;
     OfxStatus srcSt = gEffectHost->clipGetImage(srcClip, time, nullptr, &srcImg);
     OfxStatus dstSt = gEffectHost->clipGetImage(dstClip, time, nullptr, &dstImg);
     OfxStatus result = kOfxStatFailed;
+
+    // Last resort: the output image's own bounds (pixels / render scale). If we
+    // are rendering, this is a real frame size even when the host gave us none.
+    if ((ext[0] <= 0.0 || ext[1] <= 0.0) && dstSt == kOfxStatOK && dstImg) {
+        int db[4] = { 0, 0, 0, 0 };
+        for (int i = 0; i < 4; ++i)
+            gPropHost->propGetInt(dstImg, kOfxImagePropBounds, i, &db[i]);
+        if (db[2] > db[0] && db[3] > db[1]) {
+            ext[0] = (db[2] - db[0]) / rscale[0];
+            ext[1] = (db[3] - db[1]) / rscale[1];
+        }
+    }
 
     // The shape: points from the slots (fractions of the frame), per-corner radii in outline order.
     std::vector<OfxPointD> pts;
@@ -207,13 +216,13 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs)
         {
             static int lastKey = -1;
             int key = (srcB[2] - srcB[0]) * 7 + (dstB[2] - dstB[0]) + bpp;
-            if (key != lastKey && bpp == 16 && srcData) {
+            if (key != lastKey && bpp == 16 && srcData && srcB[2] > srcB[0] && srcB[3] > srcB[1]) {
                 lastKey = key;
                 int cx = (srcB[0] + srcB[2]) / 2, cy = (srcB[1] + srcB[3]) / 2;
                 const float *c = (const float *) ((const char *) srcData
                     + (std::ptrdiff_t)(cy - srcB[1]) * srcRow + (std::ptrdiff_t)(cx - srcB[0]) * 16);
                 char dl[320];
-                sprintf_s(dl, sizeof(dl),
+                snprintf(dl, sizeof(dl),
                           "src bounds %d %d %d %d | dst bounds %d %d %d %d | window %d %d %d %d | src centre RGBA %.3f %.3f %.3f %.3f",
                           srcB[0], srcB[1], srcB[2], srcB[3], dstB[0], dstB[1], dstB[2], dstB[3],
                           win[0], win[1], win[2], win[3], c[0], c[1], c[2], c[3]);
@@ -249,57 +258,73 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs)
                     + (std::ptrdiff_t)(y - dstB[1]) * dstRow
                     + (std::ptrdiff_t)(x1 - dstB[0]) * bpp;
                 if (x2 > x1) {
+                    // One premultiplied float pixel in, shaded pixel out. Shared by all
+                    // three depths, so Byte/Short draw the real fill and stroke instead
+                    // of the old leftover mask multiply (which just darkened the picture).
+                    auto shadePixel = [&](float px[4], int x, int yy) {
+                        // The fill is drawn over the picture (or alone on transparent).
+                        // Fewer than 3 points = no shape yet, so nothing is covered.
+                        float cover = (pts.size() >= 3) ? maskRow[(size_t) x] : 0.0f;
+                        float colr[3] = { fillF[0], fillF[1], fillF[2] };
+                        if (fp.fillType >= kFillLinear) {
+                            double gpx = (x1 + x + 0.5) / rscale[0] - offX;
+                            double gpy = (yy + 0.5) / rscale[1] - offY;
+                            float gt = (fp.fillType == kFillLinear) ? linearT(lg, gpx, gpy) : gradT(g2, gpx, gpy);
+                            mixColor(fillF, fill2F, gt, colr);
+                        }
+                        float out[4];
+                        compositeFill(px, fp.bgMode == 0, fp.fillType, cover, (float) opac, colr, out);
+                        px[0] = out[0]; px[1] = out[1]; px[2] = out[2]; px[3] = out[3];
+                        if (strokeBand > 0.0 && distRow[(size_t) x] >= 0.0f) {
+                            // Signed distance to the edge: positive inside the shape, negative outside.
+                            double sdist = insideRow[(size_t) x] ? (double) distRow[(size_t) x] : -(double) distRow[(size_t) x];
+                            // Middle of the stroke: 0 = on the edge, +w/2 = inside, -w/2 = outside.
+                            double centre = (fp.strokePos == 1) ? strokeW * 0.5 : (fp.strokePos == 2) ? -strokeW * 0.5 : 0.0;
+                            float sa = (float) std::max(0.0, std::min(1.0, 0.5 + (strokeW * 0.5 - std::fabs(sdist - centre)) / strokeSoft));
+                            sa *= strokeOpac;
+                            if (sa > 0.0f) {
+                                px[0] = px[0] * (1.0f - sa) + (float) fp.strokeRGB[0] * sa;
+                                px[1] = px[1] * (1.0f - sa) + (float) fp.strokeRGB[1] * sa;
+                                px[2] = px[2] * (1.0f - sa) + (float) fp.strokeRGB[2] * sa;
+                                px[3] = px[3] * (1.0f - sa) + sa;
+                            }
+                        }
+                    };
+
                     if (bpp == 16) {
                         // Float RGBA, premultiplied.
                         const float *sp = (const float *) s;
                         float *dp = (float *) d;
                         for (int x = 0; x < x2 - x1; ++x) {
-                            dp[0] = sp[0];
-                            dp[1] = sp[1];
-                            dp[2] = sp[2];
-                            dp[3] = sp[3];
-                            // The fill is drawn over the picture (or alone on transparent).
-                            // Fewer than 3 points = no shape yet, so nothing is covered.
-                            float cover = (pts.size() >= 3) ? maskRow[x] : 0.0f;
-                            float colr[3] = { fillF[0], fillF[1], fillF[2] };
-                            if (fp.fillType >= kFillLinear) {
-                                double gpx = (x1 + x + 0.5) / rscale[0] - offX;
-                                double gpy = (y + 0.5) / rscale[1] - offY;
-                                float gt = (fp.fillType == kFillLinear) ? linearT(lg, gpx, gpy) : gradT(g2, gpx, gpy);
-                                mixColor(fillF, fill2F, gt, colr);
-                            }
-                            compositeFill(dp, fp.bgMode == 0, fp.fillType, cover, (float) opac, colr, dp);
-                            if (strokeBand > 0.0 && distRow[x] >= 0.0f) {
-                                // Signed distance to the edge: positive inside the shape, negative outside.
-                                double sdist = insideRow[x] ? (double) distRow[x] : -(double) distRow[x];
-                                // Middle of the stroke: 0 = on the edge, +w/2 = inside, -w/2 = outside.
-                                double centre = (fp.strokePos == 1) ? strokeW * 0.5 : (fp.strokePos == 2) ? -strokeW * 0.5 : 0.0;
-                                float sa = (float) std::max(0.0, std::min(1.0, 0.5 + (strokeW * 0.5 - std::fabs(sdist - centre)) / strokeSoft));
-                                sa *= strokeOpac;
-                                if (sa > 0.0f) {
-                                    dp[0] = dp[0] * (1.0f - sa) + (float) fp.strokeRGB[0] * sa;
-                                    dp[1] = dp[1] * (1.0f - sa) + (float) fp.strokeRGB[1] * sa;
-                                    dp[2] = dp[2] * (1.0f - sa) + (float) fp.strokeRGB[2] * sa;
-                                    dp[3] = dp[3] * (1.0f - sa) + sa;
-                                }
-                            }
+                            float px[4] = { sp[0], sp[1], sp[2], sp[3] };
+                            shadePixel(px, x, y);
+                            dp[0] = px[0]; dp[1] = px[1]; dp[2] = px[2]; dp[3] = px[3];
                             sp += 4;
                             dp += 4;
                         }
-                    } else if (bpp == 8) {
-                        // Short RGBA: the old mask path (Resolve never uses it).
-                        std::vector<float> mask((size_t)(x2 - x1));
-                        for (int x = 0; x < x2 - x1; ++x)
-                            mask[x] = maskAmount(pts, (x1 + x + 0.5) / rscale[0] - offX, (y + 0.5) / rscale[1] - offY, feather, fp.invertMask != 0);
-                        processRowShort((const unsigned short *) s, (unsigned short *) d,
-                                        x2 - x1, mask.data());
-                    } else if (bpp == 4) {
-                        // Byte RGBA: same pattern.
-                        std::vector<float> mask((size_t)(x2 - x1));
-                        for (int x = 0; x < x2 - x1; ++x)
-                            mask[x] = maskAmount(pts, (x1 + x + 0.5) / rscale[0] - offX, (y + 0.5) / rscale[1] - offY, feather, fp.invertMask != 0);
-                        processRowByte((const unsigned char *) s, (unsigned char *) d,
-                                       x2 - x1, mask.data());
+                    } else if (bpp == 8 || bpp == 4) {
+                        // Short (0..65535) or Byte (0..255) RGBA, premultiplied: shade in
+                        // float 0..1, then convert back. Same fill/stroke as the Float path.
+                        const float scale = (bpp == 8) ? 65535.0f : 255.0f;
+                        const float invScale = 1.0f / scale;
+                        for (int x = 0; x < x2 - x1; ++x) {
+                            float px[4];
+                            if (bpp == 8) {
+                                const unsigned short *sp = (const unsigned short *) s + (size_t) x * 4;
+                                for (int c = 0; c < 4; ++c) px[c] = sp[c] * invScale;
+                            } else {
+                                const unsigned char *sp = (const unsigned char *) s + (size_t) x * 4;
+                                for (int c = 0; c < 4; ++c) px[c] = sp[c] * invScale;
+                            }
+                            shadePixel(px, x, y);
+                            for (int c = 0; c < 4; ++c) {
+                                float v = std::max(0.0f, std::min(1.0f, px[c])) * scale + 0.5f;
+                                if (bpp == 8)
+                                    ((unsigned short *) d)[(size_t) x * 4 + c] = (unsigned short) v;
+                                else
+                                    ((unsigned char *) d)[(size_t) x * 4 + c] = (unsigned char) v;
+                            }
+                        }
                     } else {
                         // Unknown depth: plain copy.
                         memcpy(d, s, (size_t)(x2 - x1) * (size_t) bpp);

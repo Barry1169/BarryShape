@@ -59,9 +59,14 @@ void defineRGB(OfxParamSetHandle ps, const char *name, const char *label, double
                const char *parent = nullptr, bool secret = false)
 {
     OfxPropertySetHandle p = defineBase(ps, kOfxParamTypeRGB, name, label, parent, secret);
-    gPropHost->propSetDouble(p, kOfxParamPropDefault, 0, r);
-    gPropHost->propSetDouble(p, kOfxParamPropDefault, 1, g);
-    gPropHost->propSetDouble(p, kOfxParamPropDefault, 2, b);
+    const double def[3] = { r, g, b };
+    for (int d = 0; d < 3; ++d) {
+        gPropHost->propSetDouble(p, kOfxParamPropDefault, d, def[d]);
+        gPropHost->propSetDouble(p, kOfxParamPropMin, d, 0.0);
+        gPropHost->propSetDouble(p, kOfxParamPropMax, d, 1.0);
+        gPropHost->propSetDouble(p, kOfxParamPropDisplayMin, d, 0.0);
+        gPropHost->propSetDouble(p, kOfxParamPropDisplayMax, d, 1.0);
+    }
 }
 
 void defineButton(OfxParamSetHandle ps, const char *name, const char *label,
@@ -162,7 +167,7 @@ void applyVisibility(OfxParamSetHandle paramSet, const std::vector<int> &slots)
     // One row per two point slots: shown only if Custom corners is on and one of its two points is in the outline.
     for (int k = 0; k < kMaxPts / 2; ++k) {
         char nm[16];
-        sprintf_s(nm, sizeof(nm), "crp%d", k);
+        snprintf(nm, sizeof(nm), "crp%d", k);
         setParamHidden(paramSet, nm, !(s.perCorner && (s.used[2 * k] || s.used[2 * k + 1])));
     }
 }
@@ -198,6 +203,9 @@ void syncVisibility(OfxParamSetHandle paramSet, const void *instKey, const std::
 // ---------------------------------------------------------------------------
 OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*inArgs*/)
 {
+    if (!gEffectHost || !gPropHost || !gParamHost)
+        return kOfxStatErrMissingHostFeature;
+
     OfxPropertySetHandle clipProps;
 
     // The output clip: we produce RGBA.
@@ -248,8 +256,8 @@ OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*
     defineGroup(ps, "radiiGroup", "Custom corner radii", 0, true);
     for (int k = 0; k < kMaxPts / 2; ++k) {
         char nm[16], lb[48];
-        sprintf_s(nm, sizeof(nm), "crp%d", k);
-        sprintf_s(lb, sizeof(lb), "Radius points %d & %d (%%)", 2 * k + 1, 2 * k + 2);
+        snprintf(nm, sizeof(nm), "crp%d", k);
+        snprintf(lb, sizeof(lb), "Radius points %d & %d (%%)", 2 * k + 1, 2 * k + 2);
         OfxPropertySetHandle rp = defineBase(ps, kOfxParamTypeDouble2D, nm, lb, "radiiGroup", true);
         gPropHost->propSetString(rp, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypePlain);
         for (int d = 0; d < 2; ++d) {
@@ -273,12 +281,18 @@ OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*
     defineGroup(ps, "pointsGroup", "Points (advanced)", 0);
     for (int i = 0; i < kMaxPts; ++i) {
         char nm[16], lb[24];
-        sprintf_s(nm, sizeof(nm), "pt%d", i);
-        sprintf_s(lb, sizeof(lb), "Point %d", i);
+        snprintf(nm, sizeof(nm), "pt%d", i);
+        snprintf(lb, sizeof(lb), "Point %d", i);
         OfxPropertySetHandle sp = defineBase(ps, kOfxParamTypeDouble2D, nm, lb, "pointsGroup", false);
         gPropHost->propSetString(sp, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypePlain);
-        gPropHost->propSetDouble(sp, kOfxParamPropDefault, 0, 0.5);
-        gPropHost->propSetDouble(sp, kOfxParamPropDefault, 1, 0.5);
+        for (int d = 0; d < 2; ++d) {
+            gPropHost->propSetDouble(sp, kOfxParamPropDefault, d, 0.5);
+            // Points are fractions of the frame; allow dragging a little outside it.
+            gPropHost->propSetDouble(sp, kOfxParamPropMin, d, -1.0);
+            gPropHost->propSetDouble(sp, kOfxParamPropMax, d, 2.0);
+            gPropHost->propSetDouble(sp, kOfxParamPropDisplayMin, d, 0.0);
+            gPropHost->propSetDouble(sp, kOfxParamPropDisplayMax, d, 1.0);
+        }
     }
 
     // Auto Key: on = overlay edits write a keyframe at the current frame, off = one constant.

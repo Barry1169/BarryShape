@@ -1,6 +1,10 @@
 // Overlay.cpp
+// Only the Alt-key check (delete a grabbed point) is Windows-specific; the rest
+// is plain OFX, so the plugin also builds on Linux/macOS hosts.
+#if defined(_WIN32)
 #define NOMINMAX
 #include <windows.h>
+#endif
 #include "Overlay.h"
 #include "ShapeData.h"
 #include "Inspector.h"
@@ -99,12 +103,8 @@ static bool loadPolygonParam(OfxPropertySetHandle inArgs)
     gRotSin = 0.0;
     gCornerR = 0.0;
 
-    OfxPropertySetHandle iprops = nullptr;
     double ext[2] = { 0.0, 0.0 };
-    gEffectHost->getPropertySet((OfxImageEffectHandle) inst, &iprops);
-    gPropHost->propGetDouble(iprops, kOfxImageEffectPropProjectExtent, 0, &ext[0]);
-    gPropHost->propGetDouble(iprops, kOfxImageEffectPropProjectExtent, 1, &ext[1]);
-    if (ext[0] > 0.0 && ext[1] > 0.0) {
+    if (frameExtent((OfxImageEffectHandle) inst, t, ext)) {
         for (OfxPointD &p : gPoints) { p.x *= ext[0]; p.y *= ext[1]; }
     } else {
         gPoints.clear();
@@ -166,13 +166,17 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
     if (strcmp(action, kOfxActionCreateInstance) == 0 ||
         strcmp(action, kOfxActionDestroyInstance) == 0) {
         char actionLine[256];
-        sprintf_s(actionLine, sizeof(actionLine), "overlayV2: %s", action);
+        snprintf(actionLine, sizeof(actionLine), "overlayV2: %s", action);
         logLine(actionLine);
     }
 
     if (strcmp(action, kOfxActionDescribe) == 0)        return kOfxStatOK;
     if (strcmp(action, kOfxActionCreateInstance) == 0)  return kOfxStatOK;
     if (strcmp(action, kOfxActionDestroyInstance) == 0) return kOfxStatOK;
+
+    // Every action below reads parameters through the suites.
+    if (!gPropHost || !gEffectHost || !gParamHost)
+        return kOfxStatReplyDefault;
 
     // ---------------------------------------------------------------- Draw
     if (strcmp(action, kOfxInteractActionDraw) == 0 && gDrawHost) {
@@ -310,7 +314,11 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
         }
 
         if (gSlotMode) {
-            if ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0) {
+            bool altHeld = false;
+#if defined(_WIN32)
+            altHeld = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+#endif
+            if (altHeld) {
                 // Alt held: delete the grabbed point by removing its slot from order. Never add one.
                 if (gDragIndex >= 0 && gDragIndex < (int) gSlots.size()) {
                     std::vector<int> rest = gSlots;
@@ -326,7 +334,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                         writeOrderOnly((OfxImageEffectHandle) dinst, restOrd.c_str());
                     gDragIndex = -1;   // the point is gone, nothing to drag
                     char dl[64];
-                    sprintf_s(dl, sizeof(dl), "slot point deleted: %d left", (int) rest.size());
+                    snprintf(dl, sizeof(dl), "slot point deleted: %d left", (int) rest.size());
                     logLine(dl);
                 }
                 return kOfxStatOK;
