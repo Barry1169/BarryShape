@@ -1,5 +1,6 @@
 // ShapeData.cpp
 #include "ShapeData.h"
+#include "ParamDefs.h"
 #include "ShapeTemplates.h"
 #include "ShapeTrack.h"
 #include <cstdio>
@@ -110,7 +111,7 @@ bool readSlotPoints(OfxParamSetHandle paramSet, double time, std::vector<OfxPoin
     if (slotsOut) slotsOut->clear();
     OfxParamHandle oh = nullptr;
     char *ot = nullptr;
-    if (gParamHost->paramGetHandle(paramSet, "order", &oh, nullptr) != kOfxStatOK || !oh)
+    if (gParamHost->paramGetHandle(paramSet, pname::kOrder, &oh, nullptr) != kOfxStatOK || !oh)
         return false;
     gParamHost->paramGetValueAtTime(oh, time, &ot);
     if (!ot || !*ot)
@@ -144,7 +145,7 @@ void readCornerMultipliers(OfxParamSetHandle paramSet, double time,
     out.clear();
     OfxParamHandle ph = nullptr;
     int on = 0;
-    if (gParamHost->paramGetHandle(paramSet, "perCornerRadius", &ph, nullptr) != kOfxStatOK || !ph)
+    if (gParamHost->paramGetHandle(paramSet, pname::kPerCornerRadius, &ph, nullptr) != kOfxStatOK || !ph)
         return;
     gParamHost->paramGetValueAtTime(ph, time, &on);
     if (!on)
@@ -159,7 +160,7 @@ void readCornerMultipliers(OfxParamSetHandle paramSet, double time,
 void setShapeKindCustom(OfxParamSetHandle paramSet)
 {
     OfxParamHandle h = nullptr;
-    if (gParamHost->paramGetHandle(paramSet, "shapeKind", &h, nullptr) != kOfxStatOK || !h)
+    if (gParamHost->paramGetHandle(paramSet, pname::kShapeKind, &h, nullptr) != kOfxStatOK || !h)
         return;
     int v = 0;
     gParamHost->paramGetValue(h, &v);
@@ -168,7 +169,7 @@ void setShapeKindCustom(OfxParamSetHandle paramSet)
 
     // Forget which preset was applied last, so picking the same preset again works.
     OfxParamHandle dh = nullptr;
-    if (gParamHost->paramGetHandle(paramSet, "shapeDone", &dh, nullptr) == kOfxStatOK && dh) {
+    if (gParamHost->paramGetHandle(paramSet, pname::kShapeDone, &dh, nullptr) == kOfxStatOK && dh) {
         int d = 0;
         gParamHost->paramGetValue(dh, &d);
         if (d != 0)
@@ -219,7 +220,7 @@ void writeSlotPoint(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs,
 
     OfxParamHandle ordp = nullptr;
     if (newOrder)
-        gParamHost->paramGetHandle(paramSet, "order", &ordp, nullptr);
+        gParamHost->paramGetHandle(paramSet, pname::kOrder, &ordp, nullptr);
 
     gParamHost->paramEditBegin(paramSet, newOrder ? "Add point" : "Edit point");
 
@@ -230,7 +231,7 @@ void writeSlotPoint(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs,
         // It starts with the current Corner radius.
         double g = 0.0;
         OfxParamHandle gh = nullptr;
-        if (gParamHost->paramGetHandle(paramSet, "cornerRadius", &gh, nullptr) == kOfxStatOK && gh)
+        if (gParamHost->paramGetHandle(paramSet, pname::kCornerRadius, &gh, nullptr) == kOfxStatOK && gh)
             gParamHost->paramGetValueAtTime(gh, t, &g);
         writeCornerRadius(paramSet, slot, t, g);
     }
@@ -258,7 +259,7 @@ void writeOrderOnly(OfxImageEffectHandle effect, const char *newOrder)
     OfxParamSetHandle paramSet = nullptr;
     OfxParamHandle ordp = nullptr;
     gEffectHost->getParamSet(effect, &paramSet);
-    if (gParamHost->paramGetHandle(paramSet, "order", &ordp, nullptr) != kOfxStatOK || !ordp)
+    if (gParamHost->paramGetHandle(paramSet, pname::kOrder, &ordp, nullptr) != kOfxStatOK || !ordp)
         return;
 
     gParamHost->paramEditBegin(paramSet, "Delete point");
@@ -314,7 +315,7 @@ void applyShapeTemplate(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
     }
 
     OfxParamHandle crh = nullptr;
-    if (gParamHost->paramGetHandle(paramSet, "cornerRadius", &crh, nullptr) == kOfxStatOK && crh) {
+    if (gParamHost->paramGetHandle(paramSet, pname::kCornerRadius, &crh, nullptr) == kOfxStatOK && crh) {
         clearParamKeys(crh);
         gParamHost->paramSetValue(crh, radiusPct);
     }
@@ -324,17 +325,17 @@ void applyShapeTemplate(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
 
     // The per-corner sliders are now in step with this radius.
     OfxParamHandle baseh = nullptr;
-    if (gParamHost->paramGetHandle(paramSet, "cornerBase", &baseh, nullptr) == kOfxStatOK && baseh)
+    if (gParamHost->paramGetHandle(paramSet, pname::kCornerBase, &baseh, nullptr) == kOfxStatOK && baseh)
         gParamHost->paramSetValue(baseh, radiusPct);
 
     // Remember which preset is applied, so a repeated change event for the same preset is ignored.
     OfxParamHandle doneh = nullptr;
-    if (gParamHost->paramGetHandle(paramSet, "shapeDone", &doneh, nullptr) == kOfxStatOK && doneh)
+    if (gParamHost->paramGetHandle(paramSet, pname::kShapeDone, &doneh, nullptr) == kOfxStatOK && doneh)
         gParamHost->paramSetValue(doneh, kind + 1);
 
     OfxParamHandle ordp = nullptr;
     OfxStatus ost = kOfxStatFailed;
-    if (gParamHost->paramGetHandle(paramSet, "order", &ordp, nullptr) == kOfxStatOK && ordp)
+    if (gParamHost->paramGetHandle(paramSet, pname::kOrder, &ordp, nullptr) == kOfxStatOK && ordp)
         ost = gParamHost->paramSetValue(ordp, ord.c_str());
 
     gParamHost->paramEditEnd(paramSet);
@@ -361,12 +362,12 @@ void copyRadiusToAll(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs)
 
     double g = 0.0;
     OfxParamHandle gh = nullptr;
-    if (gParamHost->paramGetHandle(paramSet, "cornerRadius", &gh, nullptr) == kOfxStatOK && gh)
+    if (gParamHost->paramGetHandle(paramSet, pname::kCornerRadius, &gh, nullptr) == kOfxStatOK && gh)
         gParamHost->paramGetValueAtTime(gh, t, &g);
 
     gParamHost->paramEditBegin(paramSet, "Copy radius to all corners");
     OfxParamHandle baseh = nullptr;
-    if (gParamHost->paramGetHandle(paramSet, "cornerBase", &baseh, nullptr) == kOfxStatOK && baseh)
+    if (gParamHost->paramGetHandle(paramSet, pname::kCornerBase, &baseh, nullptr) == kOfxStatOK && baseh)
         gParamHost->paramSetValue(baseh, g);   // the sliders are now in step with this radius
     setAllCornerRadii(paramSet, g);
     gParamHost->paramEditEnd(paramSet);
@@ -382,16 +383,16 @@ void shiftCornerRadii(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs)
     // Only while Per-corner radius is on.
     int on = 0;
     OfxParamHandle ph = nullptr;
-    if (gParamHost->paramGetHandle(paramSet, "perCornerRadius", &ph, nullptr) == kOfxStatOK && ph)
+    if (gParamHost->paramGetHandle(paramSet, pname::kPerCornerRadius, &ph, nullptr) == kOfxStatOK && ph)
         gParamHost->paramGetValueAtTime(ph, t, &on);
     if (!on)
         return;
 
     double g = 0.0, base = 0.0;
     OfxParamHandle gh = nullptr, bh = nullptr;
-    if (gParamHost->paramGetHandle(paramSet, "cornerRadius", &gh, nullptr) == kOfxStatOK && gh)
+    if (gParamHost->paramGetHandle(paramSet, pname::kCornerRadius, &gh, nullptr) == kOfxStatOK && gh)
         gParamHost->paramGetValueAtTime(gh, t, &g);
-    if (gParamHost->paramGetHandle(paramSet, "cornerBase", &bh, nullptr) != kOfxStatOK || !bh)
+    if (gParamHost->paramGetHandle(paramSet, pname::kCornerBase, &bh, nullptr) != kOfxStatOK || !bh)
         return;
     gParamHost->paramGetValue(bh, &base);
 
@@ -426,7 +427,7 @@ static bool readShapeKeys(OfxParamSetHandle ps, std::vector<TrackKey> &keys)
 {
     keys.clear();
     OfxParamHandle h = nullptr;
-    if (gParamHost->paramGetHandle(ps, "shapeKind", &h, nullptr) != kOfxStatOK || !h)
+    if (gParamHost->paramGetHandle(ps, pname::kShapeKind, &h, nullptr) != kOfxStatOK || !h)
         return false;
     unsigned int n = 0;
     static int lastFail = -1;   // log each kind of failure only once
@@ -457,7 +458,7 @@ static std::vector<TrackKey> cachedShapeKeys(OfxParamSetHandle ps, double time)
 {
     OfxParamHandle th = nullptr;
     char *txt = nullptr;
-    if (gParamHost->paramGetHandle(ps, "shapeTrack", &th, nullptr) == kOfxStatOK && th)
+    if (gParamHost->paramGetHandle(ps, pname::kShapeTrack, &th, nullptr) == kOfxStatOK && th)
         gParamHost->paramGetValueAtTime(th, time, &txt);
     return trackParse(txt);
 }
@@ -469,7 +470,7 @@ void syncShapeTrack(OfxParamSetHandle ps)
         return;                                  // the host will not list keyframes here: leave the copy alone
     const std::string want = (keys.size() >= 2) ? trackFormat(keys) : std::string();
     OfxParamHandle th = nullptr;
-    if (gParamHost->paramGetHandle(ps, "shapeTrack", &th, nullptr) != kOfxStatOK || !th)
+    if (gParamHost->paramGetHandle(ps, pname::kShapeTrack, &th, nullptr) != kOfxStatOK || !th)
         return;
     char *cur = nullptr;
     gParamHost->paramGetValue(th, &cur);
@@ -503,7 +504,7 @@ static bool shapeForKind(OfxParamSetHandle ps, int kind, double time, double ext
         // The preset's own radius (Circle, Heart) or your Corner radius, whichever is larger.
         double slider = 0.0;
         OfxParamHandle sh = nullptr;
-        if (gParamHost->paramGetHandle(ps, "cornerRadius", &sh, nullptr) == kOfxStatOK && sh)
+        if (gParamHost->paramGetHandle(ps, pname::kCornerRadius, &sh, nullptr) == kOfxStatOK && sh)
             gParamHost->paramGetValueAtTime(sh, time, &slider);
         rad.assign(pts.size(), std::max(tpl.radiusPct, std::max(0.0, slider)) * extH / 100.0);
         return true;
@@ -518,7 +519,7 @@ static bool shapeForKind(OfxParamSetHandle ps, int kind, double time, double ext
     for (OfxPointD &p : pts) { p.x *= extW; p.y *= extH; }
     double cr = 0.0;
     OfxParamHandle ch = nullptr;
-    if (gParamHost->paramGetHandle(ps, "cornerRadius", &ch, nullptr) == kOfxStatOK && ch)
+    if (gParamHost->paramGetHandle(ps, pname::kCornerRadius, &ch, nullptr) == kOfxStatOK && ch)
         gParamHost->paramGetValueAtTime(ch, time, &cr);
     rad.assign(pts.size(), std::max(0.0, cr) * extH / 100.0);
     std::vector<double> mul;
@@ -556,7 +557,7 @@ bool trackBlend(OfxParamSetHandle paramSet, double time, double extW, double ext
     // Auto Key off: the shape switches at each keyframe (no blend), like a dropdown does.
     int blend = 1;
     OfxParamHandle akh = nullptr;
-    if (gParamHost->paramGetHandle(paramSet, "autoKey", &akh, nullptr) == kOfxStatOK && akh)
+    if (gParamHost->paramGetHandle(paramSet, pname::kAutoKey, &akh, nullptr) == kOfxStatOK && akh)
         gParamHost->paramGetValueAtTime(akh, time, &blend);
     out.hold = (blend == 0);
 
@@ -580,16 +581,16 @@ void ensureDefaultShape(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
     gEffectHost->getParamSet(effect, &ps);
     logLine("ensureDefaultShape: called");
     OfxParamHandle oh = nullptr, kh = nullptr, dh = nullptr;
-    if (gParamHost->paramGetHandle(ps, "order", &oh, nullptr) != kOfxStatOK || !oh)
+    if (gParamHost->paramGetHandle(ps, pname::kOrder, &oh, nullptr) != kOfxStatOK || !oh)
         return;
     char *ot = nullptr;
     gParamHost->paramGetValue(oh, &ot);
     if (ot && *ot)
     { logLine("ensureDefaultShape: order already has points"); return; }
     int kind = 0, done = 0;
-    if (gParamHost->paramGetHandle(ps, "shapeKind", &kh, nullptr) == kOfxStatOK && kh)
+    if (gParamHost->paramGetHandle(ps, pname::kShapeKind, &kh, nullptr) == kOfxStatOK && kh)
         gParamHost->paramGetValue(kh, &kind);
-    if (gParamHost->paramGetHandle(ps, "shapeDone", &dh, nullptr) == kOfxStatOK && dh)
+    if (gParamHost->paramGetHandle(ps, pname::kShapeDone, &dh, nullptr) == kOfxStatOK && dh)
         gParamHost->paramGetValue(dh, &done);
     {
         char dl[128];

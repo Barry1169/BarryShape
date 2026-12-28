@@ -1,5 +1,6 @@
 // Inspector.cpp
 #include "Inspector.h"
+#include "ParamDefs.h"
 #include "Fill.h"
 #include <cstdio>
 #include <initializer_list>
@@ -126,30 +127,30 @@ struct Rule {
 
 const Rule kRules[] = {
     // Fill
-    { "fillGroup",    [](const UiState &s) { return s.fillOn; } },
-    { "fillType",     [](const UiState &s) { return s.fillOn; } },
-    { "shapeOpacity", [](const UiState &s) { return s.fillOn && s.fillType != kFillNone; } },
-    { "fillColor",    [](const UiState &s) { return s.fillOn && s.fillType != kFillNone; } },
-    { "fillColor2",   [](const UiState &s) { return s.fillOn && s.fillType >= kFillLinear; } },
+    { pname::kFillGroup,    [](const UiState &s) { return s.fillOn; } },
+    { pname::kFillType,     [](const UiState &s) { return s.fillOn; } },
+    { pname::kShapeOpacity, [](const UiState &s) { return s.fillOn && s.fillType != kFillNone; } },
+    { pname::kFillColor,    [](const UiState &s) { return s.fillOn && s.fillType != kFillNone; } },
+    { pname::kFillColor2,   [](const UiState &s) { return s.fillOn && s.fillType >= kFillLinear; } },
     // Radial has no direction, so no angle. Linear, angular and diamond use it.
-    { "gradAngle",    [](const UiState &s) { return s.fillOn && s.fillType >= kFillLinear && s.fillType != kFillRadial; } },
+    { pname::kGradAngle,    [](const UiState &s) { return s.fillOn && s.fillType >= kFillLinear && s.fillType != kFillRadial; } },
     // Stroke
-    { "strokeGroup",  [](const UiState &s) { return s.strokeOn; } },
-    { "strokeWidth",  [](const UiState &s) { return s.strokeOn; } },
-    { "strokeAlign",  [](const UiState &s) { return s.strokeOn; } },
-    { "strokeColor",  [](const UiState &s) { return s.strokeOn; } },
-    { "strokeOpacity", [](const UiState &s) { return s.strokeOn; } },
+    { pname::kStrokeGroup,  [](const UiState &s) { return s.strokeOn; } },
+    { pname::kStrokeWidth,  [](const UiState &s) { return s.strokeOn; } },
+    { pname::kStrokeAlign,  [](const UiState &s) { return s.strokeOn; } },
+    { pname::kStrokeColor,  [](const UiState &s) { return s.strokeOn; } },
+    { pname::kStrokeOpacity, [](const UiState &s) { return s.strokeOn; } },
     // Corner radii folder
-    { "radiiGroup",   [](const UiState &s) { return s.perCorner && s.hasPoints; } },
+    { pname::kRadiiGroup,   [](const UiState &s) { return s.perCorner && s.hasPoints; } },
 };
 
 UiState readUiState(OfxParamSetHandle ps, const std::vector<int> &slots)
 {
     UiState s;
-    s.fillOn    = readInt(ps, "fillOn", 1) != 0;
-    s.fillType  = readInt(ps, "fillType", kFillSolid);
-    s.strokeOn  = readInt(ps, "strokeOn", 0) != 0;
-    s.perCorner = readInt(ps, "perCornerRadius", 0) != 0;
+    s.fillOn    = readInt(ps, pname::kFillOn, 1) != 0;
+    s.fillType  = readInt(ps, pname::kFillType, kFillSolid);
+    s.strokeOn  = readInt(ps, pname::kStrokeOn, 0) != 0;
+    s.perCorner = readInt(ps, pname::kPerCornerRadius, 0) != 0;
     s.hasPoints = !slots.empty();
     for (int i = 0; i < kMaxPts; ++i) s.used[i] = false;
     for (int sl : slots)
@@ -221,44 +222,44 @@ OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*
 
     // ---- Shape ----------------------------------------------------------
     // Picking a shape applies it at once. Editing a point by hand sets this back to Custom.
-    defineChoice(ps, "shapeKind", "Shape", { "Custom", "Triangle", "Rectangle", "Circle", "Star", "Heart", "Arrow" }, 1);   // default: Triangle
-    defineButton(ps, "clearShape", "Clear shape");
+    defineChoice(ps, pname::kShapeKind, "Shape", { "Custom", "Triangle", "Rectangle", "Circle", "Star", "Heart", "Arrow" }, 1);   // default: Triangle
+    defineButton(ps, pname::kClearShape, "Clear shape");
 
     // ---- Fill -----------------------------------------------------------
     // The Fill folder is hidden until the Fill checkbox is on.
     // Option order never changes: saved projects store the number, not the text. New types go at the end.
-    defineBool  (ps, "fillOn", "Fill", 1);
-    defineGroup (ps, "fillGroup", "Fill settings", 1);
-    defineChoice(ps, "fillType",   "Fill type", { "None", "Solid", "Linear gradient", "Radial gradient", "Angular gradient", "Diamond gradient" }, 1, false, "fillGroup");
-    defineRGB   (ps, "fillColor",  "Fill color",         0.0, 1.0, 0.0, "fillGroup");
-    defineRGB   (ps, "fillColor2", "Gradient end color", 0.0, 0.0, 1.0, "fillGroup", true);   // shown for Gradient only
-    defineDouble(ps, "gradAngle",  "Gradient angle", 0.0, -3600.0, 3600.0, -180.0, 180.0, "fillGroup", true);   // shown for Gradient only
-    defineDouble(ps, "shapeOpacity", "Opacity (%)", 100.0, 0.0, 100.0, 0.0, 100.0, "fillGroup");
+    defineBool  (ps, pname::kFillOn, "Fill", 1);
+    defineGroup (ps, pname::kFillGroup, "Fill settings", 1);
+    defineChoice(ps, pname::kFillType,   "Fill type", { "None", "Solid", "Linear gradient", "Radial gradient", "Angular gradient", "Diamond gradient" }, 1, false, pname::kFillGroup);
+    defineRGB   (ps, pname::kFillColor,  "Fill color",         0.0, 1.0, 0.0, pname::kFillGroup);
+    defineRGB   (ps, pname::kFillColor2, "Gradient end color", 0.0, 0.0, 1.0, pname::kFillGroup, true);   // shown for Gradient only
+    defineDouble(ps, pname::kGradAngle,  "Gradient angle", 0.0, -3600.0, 3600.0, -180.0, 180.0, pname::kFillGroup, true);   // shown for Gradient only
+    defineDouble(ps, pname::kShapeOpacity, "Opacity (%)", 100.0, 0.0, 100.0, 0.0, 100.0, pname::kFillGroup);
 
     // ---- Stroke ---------------------------------------------------------
     // The Stroke folder is hidden until the Stroke checkbox is on.
-    defineBool  (ps, "strokeOn", "Stroke", 0);
-    defineGroup (ps, "strokeGroup", "Stroke settings", 1, true);
-    defineDouble(ps, "strokeWidth", "Stroke width (%)", 0.0, 0.0, 100.0, 0.0, 5.0, "strokeGroup", true);
-    defineChoice(ps, "strokeAlign", "Stroke position", { "Inside", "Center", "Outside" }, 1, true, "strokeGroup");
-    defineRGB   (ps, "strokeColor", "Stroke color", 1.0, 1.0, 1.0, "strokeGroup", true);
-    defineDouble(ps, "strokeOpacity", "Stroke opacity (%)", 100.0, 0.0, 100.0, 0.0, 100.0, "strokeGroup", true);
+    defineBool  (ps, pname::kStrokeOn, "Stroke", 0);
+    defineGroup (ps, pname::kStrokeGroup, "Stroke settings", 1, true);
+    defineDouble(ps, pname::kStrokeWidth, "Stroke width (%)", 0.0, 0.0, 100.0, 0.0, 5.0, pname::kStrokeGroup, true);
+    defineChoice(ps, pname::kStrokeAlign, "Stroke position", { "Inside", "Center", "Outside" }, 1, true, pname::kStrokeGroup);
+    defineRGB   (ps, pname::kStrokeColor, "Stroke color", 1.0, 1.0, 1.0, pname::kStrokeGroup, true);
+    defineDouble(ps, pname::kStrokeOpacity, "Stroke opacity (%)", 100.0, 0.0, 100.0, 0.0, 100.0, pname::kStrokeGroup, true);
 
     // ---- Corner radius --------------------------------------------------
-    defineGroup (ps, "cornerGroup", "Corner radius", 1);
-    defineDouble(ps, "cornerRadius", "Corner radius (%)", 0.0, 0.0, 100.0, 0.0, 20.0, "cornerGroup");
-    defineDouble(ps, "cornerSmoothing", "Corner smoothing (%)", 0.0, 0.0, 100.0, 0.0, 100.0, "cornerGroup");
-    defineBool  (ps, "perCornerRadius", "Custom corners", 0, "cornerGroup");
-    defineButton(ps, "copyRadius", "Copy radius to all corners", "cornerGroup", true);   // hidden: ticking Custom corners copies the radius now
+    defineGroup (ps, pname::kCornerGroup, "Corner radius", 1);
+    defineDouble(ps, pname::kCornerRadius, "Corner radius (%)", 0.0, 0.0, 100.0, 0.0, 20.0, pname::kCornerGroup);
+    defineDouble(ps, pname::kCornerSmoothing, "Corner smoothing (%)", 0.0, 0.0, 100.0, 0.0, 100.0, pname::kCornerGroup);
+    defineBool  (ps, pname::kPerCornerRadius, "Custom corners", 0, pname::kCornerGroup);
+    defineButton(ps, pname::kCopyRadius, "Copy radius to all corners", pname::kCornerGroup, true);   // hidden: ticking Custom corners copies the radius now
 
     // Custom corners: two corners per row, as two number boxes. Hidden until Custom corners is on;
     // a row shows only if one of its two points is in the outline.
-    defineGroup(ps, "radiiGroup", "Custom corner radii", 0, true);
+    defineGroup(ps, pname::kRadiiGroup, "Custom corner radii", 0, true);
     for (int k = 0; k < kMaxPts / 2; ++k) {
         char nm[16], lb[48];
         snprintf(nm, sizeof(nm), "crp%d", k);
         snprintf(lb, sizeof(lb), "Radius points %d & %d (%%)", 2 * k + 1, 2 * k + 2);
-        OfxPropertySetHandle rp = defineBase(ps, kOfxParamTypeDouble2D, nm, lb, "radiiGroup", true);
+        OfxPropertySetHandle rp = defineBase(ps, kOfxParamTypeDouble2D, nm, lb, pname::kRadiiGroup, true);
         gPropHost->propSetString(rp, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypePlain);
         for (int d = 0; d < 2; ++d) {
             gPropHost->propSetDouble(rp, kOfxParamPropDefault, d, 0.0);
@@ -270,22 +271,22 @@ OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*
     }
 
     // ---- Transform ------------------------------------------------------
-    defineGroup(ps, "transformGroup", "Transform", 1);
-    defineDouble(ps, "feather",       "Feather (%)",   0.0,   0.0,  100.0,    0.0,  20.0, "transformGroup");
-    defineDouble(ps, "offsetX",       "Offset X (%)",  0.0, -1000.0, 1000.0, -100.0, 100.0, "transformGroup");
-    defineDouble(ps, "offsetY",       "Offset Y (%)",  0.0, -1000.0, 1000.0, -100.0, 100.0, "transformGroup");
-    defineDouble(ps, "shapeScale",    "Scale (%)",   100.0,    1.0, 1000.0,   10.0, 300.0, "transformGroup");
-    defineDouble(ps, "shapeWidth",    "Width (%)",   100.0,    1.0, 1000.0,   10.0, 300.0, "transformGroup");
-    defineDouble(ps, "shapeHeight",   "Height (%)",  100.0,    1.0, 1000.0,   10.0, 300.0, "transformGroup");
-    defineDouble(ps, "shapeRotation", "Rotation (deg)", 0.0, -3600.0, 3600.0, -180.0, 180.0, "transformGroup");
+    defineGroup(ps, pname::kTransformGroup, "Transform", 1);
+    defineDouble(ps, pname::kFeather,       "Feather (%)",   0.0,   0.0,  100.0,    0.0,  20.0, pname::kTransformGroup);
+    defineDouble(ps, pname::kOffsetX,       "Offset X (%)",  0.0, -1000.0, 1000.0, -100.0, 100.0, pname::kTransformGroup);
+    defineDouble(ps, pname::kOffsetY,       "Offset Y (%)",  0.0, -1000.0, 1000.0, -100.0, 100.0, pname::kTransformGroup);
+    defineDouble(ps, pname::kShapeScale,    "Scale (%)",   100.0,    1.0, 1000.0,   10.0, 300.0, pname::kTransformGroup);
+    defineDouble(ps, pname::kShapeWidth,    "Width (%)",   100.0,    1.0, 1000.0,   10.0, 300.0, pname::kTransformGroup);
+    defineDouble(ps, pname::kShapeHeight,   "Height (%)",  100.0,    1.0, 1000.0,   10.0, 300.0, pname::kTransformGroup);
+    defineDouble(ps, pname::kShapeRotation, "Rotation (deg)", 0.0, -3600.0, 3600.0, -180.0, 180.0, pname::kTransformGroup);
 
     // ---- Points ---------------------------------------------------------
-    defineGroup(ps, "pointsGroup", "Points (advanced)", 0);
+    defineGroup(ps, pname::kPointsGroup, "Points (advanced)", 0);
     for (int i = 0; i < kMaxPts; ++i) {
         char nm[16], lb[24];
         snprintf(nm, sizeof(nm), "pt%d", i);
         snprintf(lb, sizeof(lb), "Point %d", i);
-        OfxPropertySetHandle sp = defineBase(ps, kOfxParamTypeDouble2D, nm, lb, "pointsGroup", false);
+        OfxPropertySetHandle sp = defineBase(ps, kOfxParamTypeDouble2D, nm, lb, pname::kPointsGroup, false);
         gPropHost->propSetString(sp, kOfxParamPropDoubleType, 0, kOfxParamDoubleTypePlain);
         for (int d = 0; d < 2; ++d) {
             gPropHost->propSetDouble(sp, kOfxParamPropDefault, d, 0.5);
@@ -299,10 +300,10 @@ OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*
 
     // Auto Key: on = overlay edits write a keyframe at the current frame, off = one constant.
     // Auto Key on = shape keyframes blend (morph) between shapes. Off = the shape switches at each keyframe.
-    defineBool(ps, "autoKey", "Auto Key", 1);
+    defineBool(ps, pname::kAutoKey, "Auto Key", 1);
 
     // Transparent background: on = the shape alone on transparent. Off = the shape is drawn over the clip.
-    defineBool(ps, "bgTransparent", "Transparent background", 0);
+    defineBool(ps, pname::kBgTransparent, "Transparent background", 0);
 
     // ---- Viewer controls --------------------------------------------------
     // Everything about the on-screen controller: the three mode toggles are
@@ -310,20 +311,20 @@ OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*
     // default), and the sliders below adjust that bar itself. See Overlay.cpp.
     // Edge edit mode: on = dragging near an edge in the viewer moves that whole
     // edge. Off = holding Ctrl while dragging does the same thing temporarily.
-    defineGroup(ps, "viewerGroup", "Viewer controls", 0);
-    defineBool(ps, "edgeEditMode", "Edge edit mode", 0, "viewerGroup");
-    defineBool(ps, "lockProportions", "Lock proportions while resizing", 0, "viewerGroup");
-    defineBool(ps, "showHandles", "Show viewer handles", 1, "viewerGroup");
-    defineBool(ps, "controllerLabels", "Show button names", 1, "viewerGroup");
-    defineDouble(ps, "controllerSize", "Controller size (%)", 100.0, 50.0, 200.0, 50.0, 150.0, "viewerGroup");
-    defineChoice(ps, "controllerPos", "Controller position",
-                 { "Bottom left", "Below shape", "Above shape" }, 0, false, "viewerGroup");
-    defineDouble(ps, "controllerOpacity", "Controller opacity (%)", 90.0, 20.0, 100.0, 20.0, 100.0, "viewerGroup");
+    defineGroup(ps, pname::kViewerGroup, "Viewer controls", 0);
+    defineBool(ps, pname::kEdgeEditMode, "Edge edit mode", 0, pname::kViewerGroup);
+    defineBool(ps, pname::kLockProportions, "Lock proportions while resizing", 0, pname::kViewerGroup);
+    defineBool(ps, pname::kShowHandles, "Show viewer handles", 1, pname::kViewerGroup);
+    defineBool(ps, pname::kControllerLabels, "Show button names", 1, pname::kViewerGroup);
+    defineDouble(ps, pname::kControllerSize, "Controller size (%)", 100.0, 50.0, 200.0, 50.0, 150.0, pname::kViewerGroup);
+    defineChoice(ps, pname::kControllerPos, "Controller position",
+                 { "Bottom left", "Below shape", "Above shape" }, 0, false, pname::kViewerGroup);
+    defineDouble(ps, pname::kControllerOpacity, "Controller opacity (%)", 90.0, 20.0, 100.0, 20.0, 100.0, pname::kViewerGroup);
 
     // ---- Hidden: the overlay manages these ------------------------------
     // Order: which slots make the outline, in order, for example "0,1,2".
     {
-        OfxPropertySetHandle op = defineBase(ps, kOfxParamTypeString, "order", "Order", nullptr, true);
+        OfxPropertySetHandle op = defineBase(ps, kOfxParamTypeString, pname::kOrder, "Order", nullptr, true);
         gPropHost->propSetString(op, kOfxParamPropStringMode, 0, kOfxParamStringIsSingleLine);
         gPropHost->propSetString(op, kOfxParamPropDefault, 0, "");
         gPropHost->propSetInt(op, kOfxParamPropPersistant, 0, 1);
@@ -331,35 +332,35 @@ OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle /*
 
     // Which preset was applied last (0 = none). Stops a repeated change event from re-applying it.
     {
-        OfxPropertySetHandle dp = defineBase(ps, kOfxParamTypeInteger, "shapeDone", "Shape applied", nullptr, true);
+        OfxPropertySetHandle dp = defineBase(ps, kOfxParamTypeInteger, pname::kShapeDone, "Shape applied", nullptr, true);
         gPropHost->propSetInt(dp, kOfxParamPropDefault, 0, 0);
     }
 
     // Shape keyframes: "time:shape;time:shape;", written when a shape is picked with Auto Key on.
     {
-        OfxPropertySetHandle tp = defineBase(ps, kOfxParamTypeString, "shapeTrack", "Shape keyframes", nullptr, true);
+        OfxPropertySetHandle tp = defineBase(ps, kOfxParamTypeString, pname::kShapeTrack, "Shape keyframes", nullptr, true);
         gPropHost->propSetString(tp, kOfxParamPropStringMode, 0, kOfxParamStringIsSingleLine);
         gPropHost->propSetString(tp, kOfxParamPropDefault, 0, "");
         gPropHost->propSetInt(tp, kOfxParamPropPersistant, 0, 1);
     }
 
     // The global Corner radius the per-corner sliders were last in step with (see shiftCornerRadii).
-    defineDouble(ps, "cornerBase", "Corner base", 0.0, 0.0, 100.0, 0.0, 100.0, nullptr, true);
+    defineDouble(ps, pname::kCornerBase, "Corner base", 0.0, 0.0, 100.0, 0.0, 100.0, nullptr, true);
 
     // ---- Hidden leftovers, kept so old projects load --------------------
-    defineChoice(ps, "morphTo", "Morph to", { "None", "Triangle", "Rectangle", "Circle", "Star", "Heart", "Arrow" }, 0, true);   // removed feature, kept so old projects load
-    defineDouble(ps, "morphAmount", "Morph amount (%)", 0.0, 0.0, 100.0, 0.0, 100.0, nullptr, true);
-    defineBool  (ps, "morphFlip", "Flip direction", 0, nullptr, true);
+    defineChoice(ps, pname::kMorphTo, "Morph to", { "None", "Triangle", "Rectangle", "Circle", "Star", "Heart", "Arrow" }, 0, true);   // removed feature, kept so old projects load
+    defineDouble(ps, pname::kMorphAmount, "Morph amount (%)", 0.0, 0.0, 100.0, 0.0, 100.0, nullptr, true);
+    defineBool  (ps, pname::kMorphFlip, "Flip direction", 0, nullptr, true);
     defineChoice(ps, "background", "Background", { "Source", "Transparent" }, 0, true);   // replaced by bgTransparent
-    defineBool  (ps, "invertMask", "Invert", 0, nullptr, true);
-    defineChoice(ps, "viewMode", "View", { "Result", "Matte" }, 0, true);
-    defineBool  (ps, "fillCut", "Fill cut area", 0, nullptr, true);
-    defineChoice(ps, "strokePosition", "Stroke position", { "Center", "Inside", "Outside" }, 0, true);   // old order
+    defineBool  (ps, pname::kInvertMask, "Invert", 0, nullptr, true);
+    defineChoice(ps, pname::kViewMode, "View", { "Result", "Matte" }, 0, true);
+    defineBool  (ps, pname::kFillCut, "Fill cut area", 0, nullptr, true);
+    defineChoice(ps, pname::kStrokePosition, "Stroke position", { "Center", "Inside", "Outside" }, 0, true);   // old order
     // The old preset buttons. The Shape dropdown replaced them.
-    defineButton(ps, "shapeTriangle",  "Triangle",  nullptr, true);
-    defineButton(ps, "shapeRectangle", "Rectangle", nullptr, true);
-    defineButton(ps, "shapeCircle",    "Circle",    nullptr, true);
-    defineButton(ps, "shapeStar",      "Star",      nullptr, true);
+    defineButton(ps, pname::kShapeTriangle,  "Triangle",  nullptr, true);
+    defineButton(ps, pname::kShapeRectangle, "Rectangle", nullptr, true);
+    defineButton(ps, pname::kShapeCircle,    "Circle",    nullptr, true);
+    defineButton(ps, pname::kShapeStar,      "Star",      nullptr, true);
 
     return kOfxStatOK;
 }

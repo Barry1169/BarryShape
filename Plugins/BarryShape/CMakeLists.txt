@@ -83,5 +83,6 @@ barry_add_plugin(BarryShape
     src/Overlay.cpp
     src/ShapeData.cpp
     src/FrameParams.cpp
+    src/ParamValues.cpp
     src/Render.cpp
 )

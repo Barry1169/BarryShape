@@ -1,5 +1,6 @@
 // Render.cpp
 #include "Render.h"
+#include "ParamDefs.h"
 #include "FrameParams.h"
 #include "ShapeData.h"
 #include "MaskRow.h"
@@ -77,9 +78,9 @@ OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs)
     if (pts.empty() && ext[0] > 0.0 && ext[1] > 0.0) {
         int kindNow = 0, doneNow = 0;
         OfxParamHandle kh2 = nullptr, dh2 = nullptr;
-        if (gParamHost->paramGetHandle(paramSet, "shapeKind", &kh2, nullptr) == kOfxStatOK && kh2)
+        if (gParamHost->paramGetHandle(paramSet, pname::kShapeKind, &kh2, nullptr) == kOfxStatOK && kh2)
             gParamHost->paramGetValueAtTime(kh2, time, &kindNow);
-        if (gParamHost->paramGetHandle(paramSet, "shapeDone", &dh2, nullptr) == kOfxStatOK && dh2)
+        if (gParamHost->paramGetHandle(paramSet, pname::kShapeDone, &dh2, nullptr) == kOfxStatOK && dh2)
             gParamHost->paramGetValueAtTime(dh2, time, &doneNow);
         if (kindNow == 1 && doneNow == 0) {
             ShapeTemplate<OfxPointD> tt = makeTemplate<OfxPointD>(kTplTriangle, ext[1] / ext[0]);
