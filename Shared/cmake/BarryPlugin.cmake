@@ -87,13 +87,21 @@ function(barry_add_plugin plugin_name)
       "barry_add_plugin(${plugin_name}): ${_barry_plist_template} not found.\n"
       "Each plugin provides resources/Info.plist.in (copy BarryShape's).")
   endif()
-  configure_file("${_barry_plist_template}"
-                 "${_barry_bundle_dir}/Contents/Info.plist" @ONLY)
+  # Generate Info.plist into a stable generated/ folder, then copy it into
+  # the bundle on EVERY build (POST_BUILD below). Generating straight into
+  # the bundle only happens at configure time: if anything later deletes
+  # or restages the bundle folder, the .ofx is recopied by the build but
+  # the plist would be gone for good ("did not stage Info.plist").
+  set(_barry_generated_plist "${CMAKE_BINARY_DIR}/generated/${plugin_name}/Info.plist")
+  configure_file("${_barry_plist_template}" "${_barry_generated_plist}" @ONLY)
 
   add_custom_command(TARGET ${plugin_name} POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${_barry_bundle_dir}/Contents/${_barry_platform}"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "$<TARGET_FILE:${plugin_name}>"
             "${_barry_bundle_dir}/Contents/${_barry_platform}/${plugin_name}.ofx"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${_barry_generated_plist}"
+            "${_barry_bundle_dir}/Contents/Info.plist"
     COMMENT "Staging ${plugin_name}.ofx.bundle in ${_barry_bundle_dir}")
 endfunction()
