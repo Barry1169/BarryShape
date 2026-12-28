@@ -2,14 +2,17 @@
 // BarryShape: an editable, keyframeable polygon shape layer for DaVinci Resolve (OpenFX image effect).
 // This file only describes the plugin and sends each action to the right place.
 //   Host.*        host pointers and the logger
-//   Inspector.*   parameters, and showing / hiding them
-//   Overlay.*     the viewer overlay (draw, click, drag)
+//   ParamDefs.*   Layer 1 DEFINITIONS: every control's name/type/default/group
+//   ParamValues.* Layer 2 VALUES: typed read/write + button classification
+//   Overlay.*     Layer 3 VIEWPORT: draw, click, drag (values via ParamValues)
+//   Inspector.*   clips + showing / hiding controls
 //   ShapeData.*   reading and writing the points, order and presets
 //   FrameParams.* every plain parameter, read once per frame
 //   Render.*      the pixel loop
 //   Fill.h Gradient.h Rounding.h MaskRow.h PixelRows.h Geometry.h   pure maths, no OpenFX types
 #include <cstdio>
 #include "ParamDefs.h"
+#include "ParamValues.h"
 #include <cstring>
 #include <vector>
 #include "Host.h"
@@ -176,13 +179,17 @@ static OfxStatus onInstanceChanged(OfxImageEffectHandle effect, OfxPropertySetHa
         return kOfxStatOK;
     }
 
-    if (strcmp(changed, pname::kClearShape) == 0)     { writeOrderOnly(effect, ""); return kOfxStatOK; }
-    if (strcmp(changed, pname::kCopyRadius) == 0)     { copyRadiusToAll(effect, inArgs); return kOfxStatOK; }
+    // Push buttons: Layer 2 classifies the name, this wiring layer acts on it.
     // The old hidden preset buttons still work if an old project triggers them.
-    if (strcmp(changed, pname::kShapeTriangle) == 0)  { applyShapeTemplate(effect, inArgs, 0); return kOfxStatOK; }
-    if (strcmp(changed, pname::kShapeRectangle) == 0) { applyShapeTemplate(effect, inArgs, 1); return kOfxStatOK; }
-    if (strcmp(changed, pname::kShapeCircle) == 0)    { applyShapeTemplate(effect, inArgs, 2); return kOfxStatOK; }
-    if (strcmp(changed, pname::kShapeStar) == 0)      { applyShapeTemplate(effect, inArgs, 3); return kOfxStatOK; }
+    switch (classifyButton(changed)) {
+    case ButtonAction::ClearShape:     writeOrderOnly(effect, ""); return kOfxStatOK;
+    case ButtonAction::CopyRadius:     copyRadiusToAll(effect, inArgs); return kOfxStatOK;
+    case ButtonAction::ShapeTriangle:  applyShapeTemplate(effect, inArgs, 0); return kOfxStatOK;
+    case ButtonAction::ShapeRectangle: applyShapeTemplate(effect, inArgs, 1); return kOfxStatOK;
+    case ButtonAction::ShapeCircle:    applyShapeTemplate(effect, inArgs, 2); return kOfxStatOK;
+    case ButtonAction::ShapeStar:      applyShapeTemplate(effect, inArgs, 3); return kOfxStatOK;
+    case ButtonAction::None:           break;
+    }
     return kOfxStatReplyDefault;
 }
 
