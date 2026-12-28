@@ -1,16 +1,36 @@
 // ParamDefs.h
-// WHAT every control is: the stable identifier of every parameter, in one
-// place. These strings are stored in Resolve project files, so they are
-// saved-project ABI - rename one and old projects silently lose that
-// control's settings. Never rename casually; add new controls here first,
-// then define them in Inspector.cpp and read/write them via ParamValues.
+// ---------------------------------------------------------------------------
+// LAYER 1 of the UI structure: DEFINITIONS - what every control IS.
+// ---------------------------------------------------------------------------
+// Every parameter's stable identifier (namespace pname below), and - in
+// ParamDefs.cpp - one ParamDef row per control: name, label, type, default,
+// range, display range, parent group, and whether it starts hidden. The
+// table is the single source of truth; Inspector's DescribeInContext just
+// calls defineParameters() here, in table order, which IS the Inspector
+// order (a group row always precedes its children).
 //
-// Pattern (same separation as the ObjectRemover plugin):
-//   ParamDefs   = definitions: names (here), types/defaults/groups (Inspector.cpp)
-//   ParamValues = values:      read/write helpers (ParamValues.cpp)
-//   Overlay     = on-screen:   drawing + input only (Overlay.cpp)
-//   Plugin.cpp  = wiring:      entry point, actions, render dispatch
+// The pname strings are saved-project ABI: Resolve stores them in project
+// files, so renaming one silently loses that control's settings in old
+// projects. Never rename; add new controls at the end of their section.
+//
+// The other UI layers:
+//   ParamValues   = VALUES:    how controls are read/written (ParamValues.h)
+//   Overlay       = VIEWPORT:  drawing + pointer input only (Overlay.cpp)
+//   Plugin.cpp    = WIRING:    entry point, actions, render dispatch
+//   Inspector.cpp = VISIBILITY: showing/hiding controls as checkboxes change
+//
+// To add a control:
+//   1. Add its pname:: constant below (same string the host will store).
+//   2. Add one ParamDef row in ParamDefs.cpp (section order = Inspector order).
+//   3. Read/write it through ParamValues only - never call the param suite
+//      directly from Overlay/Render code.
+//   4. If Render needs it every frame, add a field to FrameParams (one line
+//      in FrameParams.cpp). If it shows/hides other controls, add a
+//      visibility Rule in Inspector.cpp.
 #pragma once
+#include "Host.h" // OfxParamSetHandle
+#include <string>
+#include <vector>
 
 namespace pname {
 
@@ -63,7 +83,9 @@ constexpr const char *kShapeWidth = "shapeWidth";
 constexpr const char *kShapeHeight = "shapeHeight";
 constexpr const char *kShapeRotation = "shapeRotation";
 
-// Points (advanced)
+// Points (advanced): the per-point parameters are named "pt0".."pt15"
+// (pointParamName below); the per-corner radius rows are "crp0".."crp7"
+// (cornerRadiusParamName below).
 constexpr const char *kPointsGroup = "pointsGroup";
 
 // Morph (hidden/advanced shape blending)
@@ -86,5 +108,56 @@ constexpr const char *kAutoKey = "autoKey";
 constexpr const char *kBgTransparent = "bgTransparent";
 constexpr const char *kViewMode = "viewMode";
 constexpr const char *kInvertMask = "invertMask";
+constexpr const char *kBackground = "background"; // leftover, replaced by bgTransparent; kept so old projects load
 
 } // namespace pname
+
+// Name of point slot i's parameter ("pt<i>"), and of corner-radius row k
+// ("crp<k>", two points per row). These are generated names, so they live
+// here with the other identifiers instead of as "pt%d" literals everywhere.
+std::string pointParamName(int slot);
+std::string cornerRadiusParamName(int pairIndex);
+
+// ---------------------------------------------------------------------------
+// The definition table. One row per named control, in Inspector order.
+// ---------------------------------------------------------------------------
+enum class ParamKind {
+    Double,   // numeric slider/box: doubleDefault + min/max/display range
+    Integer,  // whole number (hidden bookkeeping only)
+    Bool,     // checkbox: intDefault 0/1
+    Choice,   // dropdown: options[] stored by index; never reorder options
+    RGB,      // colour: rgbDefault[3]
+    Button,   // push button: no stored value
+    Group,    // collapsible folder: intDefault = starts open (1) or closed (0)
+    String,   // hidden text storage (order / shape keyframes), persistent
+};
+
+struct ParamDef {
+    const char *name = nullptr;    // pname:: identifier (saved-project ABI)
+    const char *label = nullptr;   // what the Inspector shows
+    ParamKind kind = ParamKind::Double;
+    const char *parent = nullptr;  // group pname:: name, or nullptr (top level)
+    bool secret = false;           // hidden when the plugin starts
+    bool persistent = false;       // String rows: survive in the project file
+    int intDefault = 0;            // Bool/Integer/Choice default; Group: open flag
+    double doubleDefault = 0.0;    // Double default
+    double minValue = 0.0;
+    double maxValue = 0.0;
+    double displayMin = 0.0;
+    double displayMax = 0.0;
+    double rgbDefault[3] = { 0.0, 0.0, 0.0 }; // RGB default
+    std::vector<const char *> options;        // Choice only, in dropdown order
+};
+
+// Every named control, in Inspector order (generated pt/crp rows excluded;
+// defineParameters emits them right after their group rows, as before).
+const std::vector<ParamDef> &paramDefinitions();
+
+// One row by identifier, or nullptr. Lets values/render code ask "is this a
+// button / what is its default" without duplicating the table.
+const ParamDef *findParamDef(const char *name);
+
+// Create every parameter on `ps` from the table (called by DescribeInContext
+// via Inspector.cpp). Generated point/radius rows are emitted immediately
+// after the kPointsGroup / kRadiiGroup rows, preserving the old order.
+void defineParameters(OfxParamSetHandle ps);

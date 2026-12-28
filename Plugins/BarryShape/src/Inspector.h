@@ -1,5 +1,6 @@
 // Inspector.h
-// The Inspector: defining every parameter, and showing or hiding them while the plugin runs.
+// The Inspector: clips in DescribeInContext, then showing/hiding controls
+// while the plugin runs. Parameter DEFINITIONS live in ParamDefs.* (Layer 1).
 #pragma once
 #include <string>
 #include <vector>

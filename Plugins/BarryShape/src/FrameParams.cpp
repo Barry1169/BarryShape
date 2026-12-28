@@ -1,68 +1,48 @@
-// FrameParams.cpp
+// FrameParams.cpp - every plain parameter, read once per frame into a
+// FrameParams struct. All reading goes through Layer 2 (ParamValues bound
+// at `t`); the struct fields' initializers are the fallbacks when a
+// parameter cannot be read. Adding a new effect parameter = add a field
+// in FrameParams.h and one read line below.
 #include "FrameParams.h"
 #include "ParamDefs.h"
-
-namespace {
-
-// Read one parameter at the given time. If the parameter is missing, the value is left as it was.
-void getDouble(OfxParamSetHandle ps, const char *name, double t, double &v)
-{
-    OfxParamHandle h = nullptr;
-    if (gParamHost->paramGetHandle(ps, name, &h, nullptr) == kOfxStatOK && h)
-        gParamHost->paramGetValueAtTime(h, t, &v);
-}
-
-void getInt(OfxParamSetHandle ps, const char *name, double t, int &v)
-{
-    OfxParamHandle h = nullptr;
-    if (gParamHost->paramGetHandle(ps, name, &h, nullptr) == kOfxStatOK && h)
-        gParamHost->paramGetValueAtTime(h, t, &v);
-}
-
-void getRGB(OfxParamSetHandle ps, const char *name, double t, double *v)
-{
-    OfxParamHandle h = nullptr;
-    if (gParamHost->paramGetHandle(ps, name, &h, nullptr) == kOfxStatOK && h)
-        gParamHost->paramGetValueAtTime(h, t, &v[0], &v[1], &v[2]);
-}
-
-} // namespace
+#include "ParamValues.h"
 
 FrameParams readFrameParams(OfxParamSetHandle ps, double t)
 {
     FrameParams p;
+    const ParamValues vals(ps, t);
 
-    getInt   (ps, pname::kFillOn,       t, p.fillOn);
-    getInt   (ps, pname::kFillType,     t, p.fillType);
+    vals.readInt(pname::kFillOn, p.fillOn);
+    vals.readInt(pname::kFillType, p.fillType);
     int bgT = 0;                         // "Transparent background" checkbox
-    getInt   (ps, pname::kBgTransparent, t, bgT);
+    vals.readInt(pname::kBgTransparent, bgT);
     p.bgMode = bgT ? 1 : 0;
-    getRGB   (ps, pname::kFillColor,    t, p.fillRGB);
-    getRGB   (ps, pname::kFillColor2,   t, p.fill2RGB);
-    getDouble(ps, pname::kGradAngle,    t, p.gradAngle);
-    getDouble(ps, pname::kShapeOpacity, t, p.opacity);
+    vals.readRGB(pname::kFillColor, p.fillRGB);
+    vals.readRGB(pname::kFillColor2, p.fill2RGB);
+    vals.readDouble(pname::kGradAngle, p.gradAngle);
+    vals.readDouble(pname::kShapeOpacity, p.opacity);
 
-    getInt   (ps, pname::kStrokeOn,     t, p.strokeOn);
-    getDouble(ps, pname::kStrokeWidth,  t, p.strokeW);
-    getRGB   (ps, pname::kStrokeColor,  t, p.strokeRGB);
-    getDouble(ps, pname::kStrokeOpacity, t, p.strokeOpacity);
+    vals.readInt(pname::kStrokeOn, p.strokeOn);
+    vals.readDouble(pname::kStrokeWidth, p.strokeW);
+    vals.readRGB(pname::kStrokeColor, p.strokeRGB);
+    vals.readDouble(pname::kStrokeOpacity, p.strokeOpacity);
     // strokeAlign order is Inside, Center, Outside. The stroke maths uses 0 Center, 1 Inside, 2 Outside.
     int align = 1;
-    getInt(ps, pname::kStrokeAlign, t, align);
+    vals.readInt(pname::kStrokeAlign, align);
     p.strokePos = (align == 0) ? 1 : (align == 1) ? 0 : 2;
 
-    getDouble(ps, pname::kFeather,       t, p.feather);
-    getDouble(ps, pname::kOffsetX,       t, p.offX);
-    getDouble(ps, pname::kOffsetY,       t, p.offY);
-    getDouble(ps, pname::kShapeScale,    t, p.scalePct);
-    getDouble(ps, pname::kShapeWidth,    t, p.widthPct);
-    getDouble(ps, pname::kShapeHeight,   t, p.heightPct);
-    getDouble(ps, pname::kShapeRotation, t, p.rotDeg);
-    getDouble(ps, pname::kCornerRadius,  t, p.cornerPct);
-    getDouble(ps, pname::kCornerSmoothing, t, p.cornerSmooth);
+    vals.readDouble(pname::kFeather, p.feather);
+    vals.readDouble(pname::kOffsetX, p.offX);
+    vals.readDouble(pname::kOffsetY, p.offY);
+    vals.readDouble(pname::kShapeScale, p.scalePct);
+    vals.readDouble(pname::kShapeWidth, p.widthPct);
+    vals.readDouble(pname::kShapeHeight, p.heightPct);
+    vals.readDouble(pname::kShapeRotation, p.rotDeg);
+    vals.readDouble(pname::kCornerRadius, p.cornerPct);
+    vals.readDouble(pname::kCornerSmoothing, p.cornerSmooth);
 
-    getInt(ps, pname::kViewMode,   t, p.viewMode);
-    getInt(ps, pname::kInvertMask, t, p.invertMask);
+    vals.readInt(pname::kViewMode, p.viewMode);
+    vals.readInt(pname::kInvertMask, p.invertMask);
     // The checkboxes switch whole features off.
     if (!p.fillOn)   p.fillType = kFillNone;
     if (!p.strokeOn) p.strokeW = 0.0;
