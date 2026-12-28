@@ -1,5 +1,6 @@
 // FrameParams.cpp
 #include "FrameParams.h"
+#include "ParamDefs.h"
 
 namespace {
 
@@ -31,37 +32,37 @@ FrameParams readFrameParams(OfxParamSetHandle ps, double t)
 {
     FrameParams p;
 
-    getInt   (ps, "fillOn",       t, p.fillOn);
-    getInt   (ps, "fillType",     t, p.fillType);
+    getInt   (ps, pname::kFillOn,       t, p.fillOn);
+    getInt   (ps, pname::kFillType,     t, p.fillType);
     int bgT = 0;                         // "Transparent background" checkbox
-    getInt   (ps, "bgTransparent", t, bgT);
+    getInt   (ps, pname::kBgTransparent, t, bgT);
     p.bgMode = bgT ? 1 : 0;
-    getRGB   (ps, "fillColor",    t, p.fillRGB);
-    getRGB   (ps, "fillColor2",   t, p.fill2RGB);
-    getDouble(ps, "gradAngle",    t, p.gradAngle);
-    getDouble(ps, "shapeOpacity", t, p.opacity);
+    getRGB   (ps, pname::kFillColor,    t, p.fillRGB);
+    getRGB   (ps, pname::kFillColor2,   t, p.fill2RGB);
+    getDouble(ps, pname::kGradAngle,    t, p.gradAngle);
+    getDouble(ps, pname::kShapeOpacity, t, p.opacity);
 
-    getInt   (ps, "strokeOn",     t, p.strokeOn);
-    getDouble(ps, "strokeWidth",  t, p.strokeW);
-    getRGB   (ps, "strokeColor",  t, p.strokeRGB);
-    getDouble(ps, "strokeOpacity", t, p.strokeOpacity);
+    getInt   (ps, pname::kStrokeOn,     t, p.strokeOn);
+    getDouble(ps, pname::kStrokeWidth,  t, p.strokeW);
+    getRGB   (ps, pname::kStrokeColor,  t, p.strokeRGB);
+    getDouble(ps, pname::kStrokeOpacity, t, p.strokeOpacity);
     // strokeAlign order is Inside, Center, Outside. The stroke maths uses 0 Center, 1 Inside, 2 Outside.
     int align = 1;
-    getInt(ps, "strokeAlign", t, align);
+    getInt(ps, pname::kStrokeAlign, t, align);
     p.strokePos = (align == 0) ? 1 : (align == 1) ? 0 : 2;
 
-    getDouble(ps, "feather",       t, p.feather);
-    getDouble(ps, "offsetX",       t, p.offX);
-    getDouble(ps, "offsetY",       t, p.offY);
-    getDouble(ps, "shapeScale",    t, p.scalePct);
-    getDouble(ps, "shapeWidth",    t, p.widthPct);
-    getDouble(ps, "shapeHeight",   t, p.heightPct);
-    getDouble(ps, "shapeRotation", t, p.rotDeg);
-    getDouble(ps, "cornerRadius",  t, p.cornerPct);
-    getDouble(ps, "cornerSmoothing", t, p.cornerSmooth);
+    getDouble(ps, pname::kFeather,       t, p.feather);
+    getDouble(ps, pname::kOffsetX,       t, p.offX);
+    getDouble(ps, pname::kOffsetY,       t, p.offY);
+    getDouble(ps, pname::kShapeScale,    t, p.scalePct);
+    getDouble(ps, pname::kShapeWidth,    t, p.widthPct);
+    getDouble(ps, pname::kShapeHeight,   t, p.heightPct);
+    getDouble(ps, pname::kShapeRotation, t, p.rotDeg);
+    getDouble(ps, pname::kCornerRadius,  t, p.cornerPct);
+    getDouble(ps, pname::kCornerSmoothing, t, p.cornerSmooth);
 
-    getInt(ps, "viewMode",   t, p.viewMode);
-    getInt(ps, "invertMask", t, p.invertMask);
+    getInt(ps, pname::kViewMode,   t, p.viewMode);
+    getInt(ps, pname::kInvertMask, t, p.invertMask);
     // The checkboxes switch whole features off.
     if (!p.fillOn)   p.fillType = kFillNone;
     if (!p.strokeOn) p.strokeW = 0.0;

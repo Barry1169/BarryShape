@@ -9,6 +9,7 @@
 //   Render.*      the pixel loop
 //   Fill.h Gradient.h Rounding.h MaskRow.h PixelRows.h Geometry.h   pure maths, no OpenFX types
 #include <cstdio>
+#include "ParamDefs.h"
 #include <cstring>
 #include <vector>
 #include "Host.h"
@@ -106,13 +107,13 @@ static OfxStatus onInstanceChanged(OfxImageEffectHandle effect, OfxPropertySetHa
     // Shape dropdown: 0 = Custom (do nothing), 1..6 = Triangle, Rectangle, Circle, Star, Heart, Arrow.
     // A preset is loaded only when the dropdown really moves to a DIFFERENT shape than the last one loaded.
     // When the dropdown has two or more keyframes, the keyframes animate the shape and nothing is loaded.
-    if (strcmp(changed, "shapeKind") == 0) {
+    if (strcmp(changed, pname::kShapeKind) == 0) {
         syncShapeTrack(ps);   // keep the text copy of the keyframes up to date
         OfxParamHandle h = nullptr, dh = nullptr;
         int kind = 0, done = 0;
-        if (gParamHost->paramGetHandle(ps, "shapeKind", &h, nullptr) == kOfxStatOK && h)
+        if (gParamHost->paramGetHandle(ps, pname::kShapeKind, &h, nullptr) == kOfxStatOK && h)
             gParamHost->paramGetValue(h, &kind);
-        if (gParamHost->paramGetHandle(ps, "shapeDone", &dh, nullptr) == kOfxStatOK && dh)
+        if (gParamHost->paramGetHandle(ps, pname::kShapeDone, &dh, nullptr) == kOfxStatOK && dh)
             gParamHost->paramGetValue(dh, &done);
         const int keys = shapeKeyCount(ps);
         char kl[96];
@@ -137,29 +138,29 @@ static OfxStatus onInstanceChanged(OfxImageEffectHandle effect, OfxPropertySetHa
     }
 
     // Checkboxes and dropdowns that show or hide other controls: re-arrange the Inspector now.
-    if (strcmp(changed, "fillOn") == 0 || strcmp(changed, "fillType") == 0 ||
-        strcmp(changed, "strokeOn") == 0 || strcmp(changed, "perCornerRadius") == 0) {
-        if (strcmp(changed, "strokeOn") == 0) {
+    if (strcmp(changed, pname::kFillOn) == 0 || strcmp(changed, pname::kFillType) == 0 ||
+        strcmp(changed, pname::kStrokeOn) == 0 || strcmp(changed, pname::kPerCornerRadius) == 0) {
+        if (strcmp(changed, pname::kStrokeOn) == 0) {
             // Turning Stroke on with width 0 would show nothing: give it a small starting width.
             OfxParamHandle on = nullptr, w = nullptr;
             int isOn = 0;
             double width = 0.0;
-            if (gParamHost->paramGetHandle(ps, "strokeOn", &on, nullptr) == kOfxStatOK && on)
+            if (gParamHost->paramGetHandle(ps, pname::kStrokeOn, &on, nullptr) == kOfxStatOK && on)
                 gParamHost->paramGetValue(on, &isOn);
-            if (gParamHost->paramGetHandle(ps, "strokeWidth", &w, nullptr) == kOfxStatOK && w)
+            if (gParamHost->paramGetHandle(ps, pname::kStrokeWidth, &w, nullptr) == kOfxStatOK && w)
                 gParamHost->paramGetValue(w, &width);
             if (isOn && w && width <= 0.0)
                 gParamHost->paramSetValue(w, 0.4);
         }
-        if (strcmp(changed, "perCornerRadius") == 0) {
+        if (strcmp(changed, pname::kPerCornerRadius) == 0) {
             // Ticking Per-corner radius: every corner starts at the current Corner radius.
             OfxParamHandle pc = nullptr;
             int on = 0;
-            if (gParamHost->paramGetHandle(ps, "perCornerRadius", &pc, nullptr) == kOfxStatOK && pc)
+            if (gParamHost->paramGetHandle(ps, pname::kPerCornerRadius, &pc, nullptr) == kOfxStatOK && pc)
                 gParamHost->paramGetValue(pc, &on);
             if (on)
                 copyRadiusToAll(effect, inArgs);
-            setGroupOpen(ps, "radiiGroup", on != 0);   // open the folder right away
+            setGroupOpen(ps, pname::kRadiiGroup, on != 0);   // open the folder right away
         }
         std::vector<OfxPointD> vpts;
         std::vector<int> vslots;
@@ -170,18 +171,18 @@ static OfxStatus onInstanceChanged(OfxImageEffectHandle effect, OfxPropertySetHa
     }
 
     // The global Corner radius moved: with Per-corner radius on, the per-corner sliders move with it.
-    if (strcmp(changed, "cornerRadius") == 0) {
+    if (strcmp(changed, pname::kCornerRadius) == 0) {
         shiftCornerRadii(effect, inArgs);
         return kOfxStatOK;
     }
 
-    if (strcmp(changed, "clearShape") == 0)     { writeOrderOnly(effect, ""); return kOfxStatOK; }
-    if (strcmp(changed, "copyRadius") == 0)     { copyRadiusToAll(effect, inArgs); return kOfxStatOK; }
+    if (strcmp(changed, pname::kClearShape) == 0)     { writeOrderOnly(effect, ""); return kOfxStatOK; }
+    if (strcmp(changed, pname::kCopyRadius) == 0)     { copyRadiusToAll(effect, inArgs); return kOfxStatOK; }
     // The old hidden preset buttons still work if an old project triggers them.
-    if (strcmp(changed, "shapeTriangle") == 0)  { applyShapeTemplate(effect, inArgs, 0); return kOfxStatOK; }
-    if (strcmp(changed, "shapeRectangle") == 0) { applyShapeTemplate(effect, inArgs, 1); return kOfxStatOK; }
-    if (strcmp(changed, "shapeCircle") == 0)    { applyShapeTemplate(effect, inArgs, 2); return kOfxStatOK; }
-    if (strcmp(changed, "shapeStar") == 0)      { applyShapeTemplate(effect, inArgs, 3); return kOfxStatOK; }
+    if (strcmp(changed, pname::kShapeTriangle) == 0)  { applyShapeTemplate(effect, inArgs, 0); return kOfxStatOK; }
+    if (strcmp(changed, pname::kShapeRectangle) == 0) { applyShapeTemplate(effect, inArgs, 1); return kOfxStatOK; }
+    if (strcmp(changed, pname::kShapeCircle) == 0)    { applyShapeTemplate(effect, inArgs, 2); return kOfxStatOK; }
+    if (strcmp(changed, pname::kShapeStar) == 0)      { applyShapeTemplate(effect, inArgs, 3); return kOfxStatOK; }
     return kOfxStatReplyDefault;
 }
 

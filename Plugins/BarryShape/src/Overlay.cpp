@@ -6,6 +6,8 @@
 #include <windows.h>
 #endif
 #include "Overlay.h"
+#include "ParamDefs.h"
+#include "ParamValues.h"
 #include "ShapeData.h"
 #include "Inspector.h"
 #include "Geometry.h"
@@ -167,43 +169,7 @@ static void endDrag()
     gDragEdge = -1;
 }
 
-// Set one double parameter (key at `time` when it already has keyframes,
-// otherwise a single constant - the same rule writeSlotPoint uses).
-// The caller wraps multiple writes in one paramEditBegin/End group.
-static void setDoubleParamValue(OfxParamSetHandle ps, const char *name, double time, double v)
-{
-    OfxParamHandle h = nullptr;
-    if (!ps || gParamHost->paramGetHandle(ps, name, &h, nullptr) != kOfxStatOK || !h)
-        return;
-    unsigned int nKeys = 0;
-    gParamHost->paramGetNumKeys(h, &nKeys);
-    if (nKeys > 0)
-        gParamHost->paramSetValueAtTime(h, time, v);
-    else
-        gParamHost->paramSetValue(h, v);
-}
-
-// Write one point slot directly (fractions of the frame, using the frame
-// size captured by loadPolygonParam). writeSlotPoint opens its own edit
-// group per call, so multi-point drags (edge move, box resize) use this
-// inside ONE group instead of nesting groups. Caller still calls
-// setShapeKindCustom(paramSet) inside the group.
-static void writePointRaw(OfxParamSetHandle ps, double t, int slot, const OfxPointD &p)
-{
-    if (!ps || slot < 0 || slot >= kMaxPts || gFrameExt[0] <= 0.0 || gFrameExt[1] <= 0.0)
-        return;
-    char nm[16];
-    snprintf(nm, sizeof(nm), "pt%d", slot);
-    OfxParamHandle ph = nullptr;
-    if (gParamHost->paramGetHandle(ps, nm, &ph, nullptr) != kOfxStatOK || !ph)
-        return;
-    unsigned int nk = 0;
-    gParamHost->paramGetNumKeys(ph, &nk);
-    if (nk > 0)
-        gParamHost->paramSetValueAtTime(ph, t, p.x / gFrameExt[0], p.y / gFrameExt[1]);
-    else
-        gParamHost->paramSetValue(ph, p.x / gFrameExt[0], p.y / gFrameExt[1]);
-}
+// (Parameter read/write helpers live in ParamValues.cpp - see ParamValues.h.)
 
 // Draw one small square handle (line loop) centered on a display position.
 static void drawSquareHandle(OfxDrawContextHandle ctx, const OfxPointD &c, double half)
@@ -211,21 +177,6 @@ static void drawSquareHandle(OfxDrawContextHandle ctx, const OfxPointD &c, doubl
     OfxPointD sq[4] = { { c.x - half, c.y - half }, { c.x + half, c.y - half },
                         { c.x + half, c.y + half }, { c.x - half, c.y + half } };
     gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, sq, 4);
-}
-
-// Set one boolean parameter (key at `time` when it already has keyframes,
-// otherwise a single constant - the same rule setDoubleParamValue uses).
-static void setBoolParamValue(OfxParamSetHandle ps, const char *name, double time, bool v)
-{
-    OfxParamHandle h = nullptr;
-    if (!ps || gParamHost->paramGetHandle(ps, name, &h, nullptr) != kOfxStatOK || !h)
-        return;
-    unsigned int nKeys = 0;
-    gParamHost->paramGetNumKeys(h, &nKeys);
-    if (nKeys > 0)
-        gParamHost->paramSetValueAtTime(h, time, v ? 1 : 0);
-    else
-        gParamHost->paramSetValue(h, v ? 1 : 0);
 }
 
 // One small on-screen control button, in display (screen-trivial) space.
@@ -569,9 +520,9 @@ static bool loadPolygonParam(OfxPropertySetHandle inArgs)
     OfxParamHandle ox = nullptr, oy = nullptr;
     gOffXPct = 0.0;
     gOffYPct = 0.0;
-    if (gParamHost->paramGetHandle(paramSet, "offsetX", &ox, nullptr) == kOfxStatOK && ox)
+    if (gParamHost->paramGetHandle(paramSet, pname::kOffsetX, &ox, nullptr) == kOfxStatOK && ox)
         gParamHost->paramGetValueAtTime(ox, t, &gOffXPct);
-    if (gParamHost->paramGetHandle(paramSet, "offsetY", &oy, nullptr) == kOfxStatOK && oy)
+    if (gParamHost->paramGetHandle(paramSet, pname::kOffsetY, &oy, nullptr) == kOfxStatOK && oy)
         gParamHost->paramGetValueAtTime(oy, t, &gOffYPct);
     gOffX = gOffXPct * ext[0] / 100.0;
     gOffY = gOffYPct * ext[1] / 100.0;
@@ -579,15 +530,15 @@ static bool loadPolygonParam(OfxPropertySetHandle inArgs)
     // Uniform Scale x the separate Width / Height sliders.
     OfxParamHandle scp = nullptr;
     double sv = 100.0;
-    if (gParamHost->paramGetHandle(paramSet, "shapeScale", &scp, nullptr) == kOfxStatOK && scp)
+    if (gParamHost->paramGetHandle(paramSet, pname::kShapeScale, &scp, nullptr) == kOfxStatOK && scp)
         gParamHost->paramGetValueAtTime(scp, t, &sv);
     gWidthPct = 100.0;
     gHeightPct = 100.0;
     OfxParamHandle wh = nullptr;
-    if (gParamHost->paramGetHandle(paramSet, "shapeWidth", &wh, nullptr) == kOfxStatOK && wh)
+    if (gParamHost->paramGetHandle(paramSet, pname::kShapeWidth, &wh, nullptr) == kOfxStatOK && wh)
         gParamHost->paramGetValueAtTime(wh, t, &gWidthPct);
     OfxParamHandle hh = nullptr;
-    if (gParamHost->paramGetHandle(paramSet, "shapeHeight", &hh, nullptr) == kOfxStatOK && hh)
+    if (gParamHost->paramGetHandle(paramSet, pname::kShapeHeight, &hh, nullptr) == kOfxStatOK && hh)
         gParamHost->paramGetValueAtTime(hh, t, &gHeightPct);
     double suni = (sv > 0.0) ? sv / 100.0 : 1.0;
     gScaleX = suni * ((gWidthPct > 0.0) ? gWidthPct / 100.0 : 1.0);
@@ -595,7 +546,7 @@ static bool loadPolygonParam(OfxPropertySetHandle inArgs)
 
     OfxParamHandle rtp = nullptr;
     double rdeg = 0.0;
-    if (gParamHost->paramGetHandle(paramSet, "shapeRotation", &rtp, nullptr) == kOfxStatOK && rtp)
+    if (gParamHost->paramGetHandle(paramSet, pname::kShapeRotation, &rtp, nullptr) == kOfxStatOK && rtp)
         gParamHost->paramGetValueAtTime(rtp, t, &rdeg);
     double rrad = rdeg * 3.14159265358979323846 / 180.0;
     gRotDeg = rdeg;
@@ -607,70 +558,37 @@ static bool loadPolygonParam(OfxPropertySetHandle inArgs)
     // Corner radius (percent of frame height) at this time, in canonical pixels.
     OfxParamHandle crp = nullptr;
     double crv = 0.0;
-    if (gParamHost->paramGetHandle(paramSet, "cornerRadius", &crp, nullptr) == kOfxStatOK && crp)
+    if (gParamHost->paramGetHandle(paramSet, pname::kCornerRadius, &crp, nullptr) == kOfxStatOK && crp)
         gParamHost->paramGetValueAtTime(crp, t, &crv);
     gCornerR = (crv > 0.0) ? crv * ext[1] / 100.0 : 0.0;
 
     OfxParamHandle smp = nullptr;
     double smv = 0.0;
-    if (gParamHost->paramGetHandle(paramSet, "cornerSmoothing", &smp, nullptr) == kOfxStatOK && smp)
+    if (gParamHost->paramGetHandle(paramSet, pname::kCornerSmoothing, &smp, nullptr) == kOfxStatOK && smp)
         gParamHost->paramGetValueAtTime(smp, t, &smv);
     gCornerSmooth = std::max(0.0, std::min(1.0, smv / 100.0));
 
-    // Overlay toggles: Edge edit mode checkbox, viewer guides, aspect lock.
-    gEdgeEditMode = false;
+    // Overlay toggles + button-bar adjustments (Viewer controls group).
+    // Defaults are preset in the local, helpers only overwrite on a hit.
     {
-        OfxParamHandle em = nullptr;
-        int emv = 0;
-        if (gParamHost->paramGetHandle(paramSet, "edgeEditMode", &em, nullptr) == kOfxStatOK && em)
-            gParamHost->paramGetValueAtTime(em, t, &emv);
-        gEdgeEditMode = (emv != 0);
-    }
-    gShowHandles = true;
-    {
-        OfxParamHandle sh = nullptr;
-        int shv = 1;
-        if (gParamHost->paramGetHandle(paramSet, "showHandles", &sh, nullptr) == kOfxStatOK && sh)
-            gParamHost->paramGetValueAtTime(sh, t, &shv);
-        gShowHandles = (shv != 0);
-    }
-    gLockProp = false;
-    {
-        OfxParamHandle lp = nullptr;
-        int lpv = 0;
-        if (gParamHost->paramGetHandle(paramSet, "lockProportions", &lp, nullptr) == kOfxStatOK && lp)
-            gParamHost->paramGetValueAtTime(lp, t, &lpv);
-        gLockProp = (lpv != 0);
-    }
-    // Button-bar adjustments (Viewer controls group in the Inspector).
-    gControllerLabels = true;
-    {
-        OfxParamHandle cl = nullptr;
-        int clv = 1;
-        if (gParamHost->paramGetHandle(paramSet, "controllerLabels", &cl, nullptr) == kOfxStatOK && cl)
-            gParamHost->paramGetValueAtTime(cl, t, &clv);
-        gControllerLabels = (clv != 0);
-    }
-    gControllerSize = 100.0;
-    {
-        OfxParamHandle cs = nullptr;
-        if (gParamHost->paramGetHandle(paramSet, "controllerSize", &cs, nullptr) == kOfxStatOK && cs)
-            gParamHost->paramGetValueAtTime(cs, t, &gControllerSize);
-        gControllerSize = std::max(50.0, std::min(200.0, gControllerSize));
-    }
-    gControllerPos = 0;
-    {
-        OfxParamHandle cp = nullptr;
-        if (gParamHost->paramGetHandle(paramSet, "controllerPos", &cp, nullptr) == kOfxStatOK && cp)
-            gParamHost->paramGetValueAtTime(cp, t, &gControllerPos);
-        gControllerPos = std::max(0, std::min(2, gControllerPos));
-    }
-    gControllerOpacity = 90.0;
-    {
-        OfxParamHandle co = nullptr;
-        if (gParamHost->paramGetHandle(paramSet, "controllerOpacity", &co, nullptr) == kOfxStatOK && co)
-            gParamHost->paramGetValueAtTime(co, t, &gControllerOpacity);
-        gControllerOpacity = std::max(20.0, std::min(100.0, gControllerOpacity));
+        bool bv = false;
+        if (paramReadBool(paramSet, pname::kEdgeEditMode, t, bv)) gEdgeEditMode = bv;
+        bv = true;
+        if (paramReadBool(paramSet, pname::kShowHandles, t, bv)) gShowHandles = bv;
+        bv = false;
+        if (paramReadBool(paramSet, pname::kLockProportions, t, bv)) gLockProp = bv;
+        bv = true;
+        if (paramReadBool(paramSet, pname::kControllerLabels, t, bv)) gControllerLabels = bv;
+
+        double dv = 100.0;
+        if (paramReadDouble(paramSet, pname::kControllerSize, t, dv))
+            gControllerSize = std::max(50.0, std::min(200.0, dv));
+        int iv = 0;
+        if (paramReadInt(paramSet, pname::kControllerPos, t, iv))
+            gControllerPos = std::max(0, std::min(2, iv));
+        dv = 90.0;
+        if (paramReadDouble(paramSet, pname::kControllerOpacity, t, dv))
+            gControllerOpacity = std::max(20.0, std::min(100.0, dv));
     }
 
     syncShapeTrack(paramSet);   // keep the text copy of the Shape dropdown's keyframes up to date
@@ -967,20 +885,20 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                             gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &bt);
                             gParamHost->paramEditBegin(bps, "Viewer button");
                             if (i < 4) {
-                                const char *names[4] = { "edgeEditMode", "lockProportions",
-                                                         "showHandles", "controllerLabels" };
+                                const char *names[4] = { pname::kEdgeEditMode, pname::kLockProportions,
+                                                         pname::kShowHandles, pname::kControllerLabels };
                                 bool cur[4] = { gEdgeEditMode, gLockProp, gShowHandles, gControllerLabels };
-                                setBoolParamValue(bps, names[i], bt, !cur[i]);
+                                paramSetBool(bps, names[i], bt, !cur[i]);
                             } else if (i == 4) {   // RESET: transforms back to defaults
-                                setDoubleParamValue(bps, "shapeScale", bt, 100.0);
-                                setDoubleParamValue(bps, "shapeWidth", bt, 100.0);
-                                setDoubleParamValue(bps, "shapeHeight", bt, 100.0);
-                                setDoubleParamValue(bps, "shapeRotation", bt, 0.0);
-                                setDoubleParamValue(bps, "offsetX", bt, 0.0);
-                                setDoubleParamValue(bps, "offsetY", bt, 0.0);
+                                paramSetDouble(bps, pname::kShapeScale, bt, 100.0);
+                                paramSetDouble(bps, pname::kShapeWidth, bt, 100.0);
+                                paramSetDouble(bps, pname::kShapeHeight, bt, 100.0);
+                                paramSetDouble(bps, pname::kShapeRotation, bt, 0.0);
+                                paramSetDouble(bps, pname::kOffsetX, bt, 0.0);
+                                paramSetDouble(bps, pname::kOffsetY, bt, 0.0);
                             } else {               // CENTER: offsets to zero
-                                setDoubleParamValue(bps, "offsetX", bt, 0.0);
-                                setDoubleParamValue(bps, "offsetY", bt, 0.0);
+                                paramSetDouble(bps, pname::kOffsetX, bt, 0.0);
+                                paramSetDouble(bps, pname::kOffsetY, bt, 0.0);
                             }
                             gParamHost->paramEditEnd(bps);
                             logLine(i == 0 ? "viewer button: edge mode toggled"
@@ -1254,8 +1172,8 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
             OfxPointD pa{ a0.x + nx * d, a0.y + ny * d };
             OfxPointD pb{ b0.x + nx * d, b0.y + ny * d };
             gParamHost->paramEditBegin(paramSet, "Move edge");
-            writePointRaw(paramSet, t, gSlots[gDragEdge], pa);
-            writePointRaw(paramSet, t, gSlots[(gDragEdge + 1) % n], pb);
+            paramWritePointRaw(paramSet, t, gSlots[gDragEdge], pa, gFrameExt[0], gFrameExt[1]);
+            paramWritePointRaw(paramSet, t, gSlots[(gDragEdge + 1) % n], pb, gFrameExt[0], gFrameExt[1]);
             setShapeKindCustom(paramSet);
             gParamHost->paramEditEnd(paramSet);
             return kOfxStatOK;
@@ -1270,8 +1188,8 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                 if (std::fabs(dxPct) >= std::fabs(dyPct)) dyPct = 0.0; else dxPct = 0.0;
             }
             gParamHost->paramEditBegin(paramSet, "Move shape");
-            setDoubleParamValue(paramSet, "offsetX", t, gDragOffXPct0 + dxPct);
-            setDoubleParamValue(paramSet, "offsetY", t, gDragOffYPct0 + dyPct);
+            paramSetDouble(paramSet, pname::kOffsetX, t, gDragOffXPct0 + dxPct);
+            paramSetDouble(paramSet, pname::kOffsetY, t, gDragOffYPct0 + dyPct);
             gParamHost->paramEditEnd(paramSet);
             return kOfxStatOK;
         }
@@ -1289,7 +1207,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
             double ddeg = diff * 180.0 / 3.14159265358979323846;
             double newRot = std::max(-3600.0, std::min(3600.0, gDragRotDeg0 + ddeg));
             gParamHost->paramEditBegin(paramSet, "Rotate shape");
-            setDoubleParamValue(paramSet, "shapeRotation", t, newRot);
+            paramSetDouble(paramSet, pname::kShapeRotation, t, newRot);
             gParamHost->paramEditEnd(paramSet);
             return kOfxStatOK;
         }
@@ -1343,7 +1261,7 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
             gParamHost->paramEditBegin(paramSet, "Resize shape");
             if (slidersAt100) {
                 for (size_t i = 0; i < n && i < gSlots.size(); ++i)
-                    writePointRaw(paramSet, t, gSlots[i], newPts[i]);
+                    paramWritePointRaw(paramSet, t, gSlots[i], newPts[i], gFrameExt[0], gFrameExt[1]);
                 setShapeKindCustom(paramSet);
             } else {
                 // Sliders carry the resize (points untouched, geometry scales
@@ -1351,8 +1269,8 @@ OfxStatus overlayMainV2(const char *action, const void * /*handle*/,
                 double newW = gDragWidthPct0, newH = gDragHeightPct0;
                 if (gDragMoveX) newW = std::max(1.0, std::min(1000.0, gDragWidthPct0 * fx));
                 if (gDragMoveY) newH = std::max(1.0, std::min(1000.0, gDragHeightPct0 * fy));
-                setDoubleParamValue(paramSet, "shapeWidth", t, newW);
-                setDoubleParamValue(paramSet, "shapeHeight", t, newH);
+                paramSetDouble(paramSet, pname::kShapeWidth, t, newW);
+                paramSetDouble(paramSet, pname::kShapeHeight, t, newH);
             }
             gParamHost->paramEditEnd(paramSet);
             return kOfxStatOK;
