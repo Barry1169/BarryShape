@@ -23,14 +23,23 @@ set "SDK_ARG="
 if defined OFX_SDK_DIR set "SDK_ARG=-DOFX_SDK_DIR=%OFX_SDK_DIR%"
 
 echo [1/5] Configuring...
+rem Always configure (it is fast): with a cached build folder, configure
+rem would otherwise re-run inside `cmake --build`, and with the VS
+rem generator that failure does not always reach this script's
+rem errorlevel - the build then looks successful and a stale bundle
+rem gets installed. Configuring here makes failures stop the script.
 if not exist "%PROJ%\build\CMakeCache.txt" (
     cmake -S "%PROJ%" -B "%PROJ%\build" -A x64 %SDK_ARG%
-    if errorlevel 1 goto fail
 ) else (
-    echo     build folder already configured, skipping.
+    cmake -S "%PROJ%" -B "%PROJ%\build" %SDK_ARG%
 )
+if errorlevel 1 goto fail
 
 echo [2/5] Building Release...
+rem Remove the staged bundle binary first: after a successful build
+rem it must be restaged by this build (CMake POST_BUILD or step 3
+rem below), never silently reused from an older build.
+if exist "%BUNDLE_SRC%\Contents\Win64\BarryShape.ofx" del "%BUNDLE_SRC%\Contents\Win64\BarryShape.ofx"
 cmake --build "%PROJ%\build" --config Release
 if errorlevel 1 goto fail
 
