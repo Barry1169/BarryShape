@@ -57,6 +57,7 @@ static bool   gControllerLabels = true;                   // names written on th
 static double gControllerSize = 100.0;                    // button bar size, percent
 static int    gControllerPos = 0;                         // 0 bottom-left of viewer, 1 below shape, 2 above shape
 static double gControllerOpacity = 90.0;                  // button bar opacity, percent
+static double gBtnUnitX = 1.0, gBtnUnitY = 1.0;           // canonical units per toolbar pixel (set by overlayButtonRects)
 static bool   gViewOriginValid = false;                   // viewer corner learned at current zoom?
 static double gViewOriginX = 0.0, gViewOriginY = 0.0;     // canonical coords of the viewer viewport's (0,0)
 static double gViewOriginPsX = 0.0, gViewOriginPsY = 0.0; // PixelScale when it was learned (zoom check)
@@ -219,8 +220,10 @@ static void cacheViewOrigin(OfxPropertySetHandle inArgs)
     gViewOriginValid = true;
 }
 
-// The control-box panel: a 3x2 grid of black buttons (like the AI
-// Background Remover panel), anchored bottom-left of the viewer by
+// The control box: BarryShape's six buttons in the AI Background
+// Remover toolbar's exact geometry - 120x36 cells with 118x34 faces
+// (2px gaps), no enclosing panel - laid out 3x2 (BgRemover uses 4x2
+// for its eight buttons). Anchored bottom-left of the viewer by
 // default; Controller position can move it below/above the shape.
 // Rows top-to-bottom: EDGE LOCK GUIDES / LABELS RESET CENTER.
 // pts are DISPLAY-space points (only needed for shape-relative anchors).
@@ -233,13 +236,15 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx
     if (!b.valid)
         return false;
     const double S = std::max(50.0, std::min(200.0, gControllerSize)) / 100.0;
-    const double bw = (gControllerLabels ? 92.0 : 34.0) * psx * S;
-    const double bh = 30.0 * psy * S;
-    const double gapX = 4.0 * psx * S, gapY = 4.0 * psy * S;
-    const double padX = 6.0 * psx * S, padY = 6.0 * psy * S;
-    const double panelW = 3.0 * bw + 2.0 * gapX + 2.0 * padX;
-    const double panelH = 2.0 * bh + gapY + 2.0 * padY;
-    const double marginX = 10.0 * psx, marginY = 10.0 * psy;
+    // BgRemover toolbar geometry: 120x36 cells, 118x34 faces (2px gaps).
+    const double unitX = psx * S, unitY = psy * S;
+    gBtnUnitX = unitX;
+    gBtnUnitY = unitY;
+    const double strideW = (gControllerLabels ? 120.0 : 36.0) * unitX;
+    const double strideH = 36.0 * unitY;
+    const double faceW = strideW - 2.0 * unitX, faceH = strideH - 2.0 * unitY;
+    const double panelW = 3.0 * strideW, panelH = 2.0 * strideH;
+    const double marginX = 8.0 * psx, marginY = 8.0 * psy;
 
     double x = marginX, y = marginY;
     if (gControllerPos == 1) {          // below the shape (south), left-aligned
@@ -289,125 +294,131 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx
     }
     for (int i = 0; i < 6; ++i) {
         int col = i % 3, row = i / 3;   // row 0 = top row (display Y is up)
-        out[i].x0 = x + padX + col * (bw + gapX);
-        out[i].x1 = out[i].x0 + bw;
-        out[i].y1 = y + panelH - padY - row * (bh + gapY);
-        out[i].y0 = out[i].y1 - bh;
+        out[i].x0 = x + col * strideW;
+        out[i].x1 = out[i].x0 + faceW;
+        out[i].y0 = y + (1 - row) * strideH;
+        out[i].y1 = out[i].y0 + faceH;
     }
     return true;
 }
 
-// Fallback lettering for hosts whose Draw suite has no working drawText:
-// a 3x5 pixel font drawn as tiny filled squares, only the letters the
-// button names need (EDGE / LOCK / GUIDES). Colour is set by the caller.
-static void drawTinyText(OfxDrawContextHandle ctx, const char *text, double cx, double cy, double px)
+// Toolbar lettering: the AI Background Remover's own tiny 5x7 bitmap font
+// (letter() in its BrushOverlay.cpp), drawn as filled rectangles with the
+// Draw suite - same glyphs, same 1.7 scale, same centring math, so the
+// text looks identical on every host (no reliance on host drawText, and
+// no overflow: the scale shrinks only if a label would not fit its face).
+// G and K are added in the same style for BarryShape's button names.
+static const unsigned char *toolbarGlyph(char c)
 {
-    static const int glyphs[][5] = {
-        { 7, 4, 6, 4, 7 },   // E
-        { 6, 5, 5, 5, 6 },   // D
-        { 3, 4, 5, 5, 3 },   // G
-        { 4, 4, 4, 4, 7 },   // L
-        { 7, 5, 5, 5, 7 },   // O
-        { 3, 4, 4, 4, 3 },   // C
-        { 5, 6, 4, 6, 5 },   // K
-        { 5, 5, 5, 5, 7 },   // U
-        { 7, 2, 2, 2, 7 },   // I
-        { 3, 4, 2, 1, 6 },   // S
-        { 2, 5, 7, 5, 5 },   // A
-        { 6, 5, 6, 5, 6 },   // B
-        { 7, 4, 6, 4, 4 },   // F
-        { 5, 7, 7, 5, 5 },   // N
-        { 6, 5, 6, 5, 5 },   // R
-        { 7, 2, 2, 2, 2 },   // T
-    };
-    static const char letters[] = "EDGLOCKUISABFNRT";
-    int len = (int) std::strlen(text);
-    if (len <= 0 || px <= 0.0)
+    static const unsigned char blank[7] = { 0, 0, 0, 0, 0, 0, 0 };
+    if (c >= 'a' && c <= 'z')
+        c = (char) (c - 'a' + 'A');
+    switch (c) {
+    case 'A': { static const unsigned char p[7] = { 14, 17, 17, 31, 17, 17, 17 }; return p; }
+    case 'B': { static const unsigned char p[7] = { 30, 17, 17, 30, 17, 17, 30 }; return p; }
+    case 'C': { static const unsigned char p[7] = { 14, 17, 16, 16, 16, 17, 14 }; return p; }
+    case 'D': { static const unsigned char p[7] = { 30, 17, 17, 17, 17, 17, 30 }; return p; }
+    case 'E': { static const unsigned char p[7] = { 31, 16, 16, 30, 16, 16, 31 }; return p; }
+    case 'F': { static const unsigned char p[7] = { 31, 16, 16, 30, 16, 16, 16 }; return p; }
+    case 'G': { static const unsigned char p[7] = { 14, 17, 16, 23, 17, 17, 14 }; return p; }
+    case 'I': { static const unsigned char p[7] = { 31, 4, 4, 4, 4, 4, 31 }; return p; }
+    case 'K': { static const unsigned char p[7] = { 17, 9, 20, 24, 20, 9, 17 }; return p; }
+    case 'L': { static const unsigned char p[7] = { 16, 16, 16, 16, 16, 16, 31 }; return p; }
+    case 'M': { static const unsigned char p[7] = { 17, 27, 21, 21, 17, 17, 17 }; return p; }
+    case 'N': { static const unsigned char p[7] = { 17, 25, 21, 19, 17, 17, 17 }; return p; }
+    case 'O': { static const unsigned char p[7] = { 14, 17, 17, 17, 17, 17, 14 }; return p; }
+    case 'P': { static const unsigned char p[7] = { 30, 17, 17, 30, 16, 16, 16 }; return p; }
+    case 'R': { static const unsigned char p[7] = { 30, 17, 17, 30, 20, 18, 17 }; return p; }
+    case 'S': { static const unsigned char p[7] = { 15, 16, 16, 14, 1, 1, 30 }; return p; }
+    case 'T': { static const unsigned char p[7] = { 31, 4, 4, 4, 4, 4, 4 }; return p; }
+    case 'U': { static const unsigned char p[7] = { 17, 17, 17, 17, 17, 17, 14 }; return p; }
+    case 'V': { static const unsigned char p[7] = { 17, 17, 17, 17, 17, 10, 4 }; return p; }
+    case 'X': { static const unsigned char p[7] = { 17, 17, 10, 4, 10, 17, 17 }; return p; }
+    case '-': { static const unsigned char p[7] = { 0, 0, 0, 31, 0, 0, 0 }; return p; }
+    default:    return blank;
+    }
+}
+
+// Draw `label` centred in button rect r, BgRemover-style. gBtnUnitX/Y
+// (set by overlayButtonRects) convert toolbar pixels to canonical units:
+// the face is 118x34 toolbar pixels with labels on, 34x34 with labels off.
+static void drawButtonText(OfxDrawContextHandle ctx, const char *label, const OverlayRect &r)
+{
+    const double unitX = gBtnUnitX, unitY = gBtnUnitY;
+    const int len = (int) std::strlen(label);
+    if (len <= 0 || unitX <= 0.0 || unitY <= 0.0)
         return;
-    double total = (len * 4 - 1) * px;
-    double x = cx - total * 0.5;
-    double yTop = cy + 2.5 * px;   // display Y is up: row 0 is the top row
-    for (int i = 0; i < len; ++i) {
-        char ch = text[i];
-        if (ch >= 'a' && ch <= 'z') ch = (char) (ch - 'a' + 'A');
-        const int *g = nullptr;
-        for (int k = 0; letters[k]; ++k)
-            if (letters[k] == ch) { g = glyphs[k]; break; }
-        if (g) {
-            for (int row = 0; row < 5; ++row) {
-                for (int col = 0; col < 3; ++col) {
-                    if (!(g[row] & (4 >> col)))
-                        continue;
-                    OfxPointD cell[2] = { { x + i * 4.0 * px + col * px, yTop - (row + 1) * px },
-                                          { x + i * 4.0 * px + (col + 1) * px, yTop - row * px } };
-                    gDrawHost->draw(ctx, kOfxDrawPrimitiveRectangle, cell, 2);
-                }
+    const double faceWpx = (r.x1 - r.x0) / unitX;
+    const double faceHpx = (r.y1 - r.y0) / unitY;
+    const double availW = faceWpx - 6.0;
+    if (availW < 1.0)
+        return;
+    double scale = 1.7;                                                     // BgRemover scale
+    scale = std::min(scale, availW / (len * 6 - 1));
+    scale = std::min(scale, (faceHpx - 4.0) / 7.0);
+    if (scale <= 0.05)
+        return;
+    const double textW = (len * 6 - 1) * scale;
+    const double left = r.x0 + ((faceWpx - textW) * 0.5) * unitX;
+    const double bottom = r.y0 + ((faceHpx - 7.0 * scale) * 0.5) * unitY;
+    for (int k = 0; k < len; ++k) {
+        const unsigned char *rows = toolbarGlyph(label[k]);
+        for (int row = 0; row < 7; ++row) {
+            for (int colrt = 0; colrt < 5; ++colrt) {
+                if (!(rows[row] & (1u << (4 - colrt))))
+                    continue;
+                const double x1 = left + (k * 6 + colrt) * scale * unitX;
+                const double y1 = bottom + (6 - row) * scale * unitY;
+                OfxPointD cell[2] = { { x1, y1 }, { x1 + scale * unitX, y1 + scale * unitY } };
+                gDrawHost->draw(ctx, kOfxDrawPrimitiveRectangle, cell, 2);
             }
         }
     }
 }
 
-// Draw the control box in the AI Background Remover panel style: black
-// panel, thin gray borders, text-only buttons in a 3x2 grid (EDGE / LOCK /
-// GUIDES / LABELS / RESET / CENTER). A toggle that is ON shows green text
-// with a yellow border (like that app's active ADD BOX button); OFF shows
-// plain white text. RESET is a destructive-ish action, so it gets the red
-// text of REMOVE BOX; CENTER stays white.
+// Draw the control box exactly like the AI Background Remover toolbar
+// (its drawToolbar): dark blue-gray faces (0.045, 0.055, 0.07), 2px
+// borders - yellow (1, 0.8, 0.1) for a toggle that is ON, grey-blue
+// (0.65, 0.7, 0.75) otherwise - and no enclosing panel rectangle.
+// Text colours follow that toolbar's rules: green (0.35, 1, 0.45) for
+// the ON toggles (its add-type buttons), red (1, 0.4, 0.4) for RESET
+// (its remove-type buttons), white otherwise. The Controller opacity
+// slider scales every alpha, as before.
 static void drawOverlayButtons(OfxDrawContextHandle ctx, const OverlayRect r[6], const OverlayRect *panel)
 {
+    (void) panel;   // like BgRemover, there is no panel behind the buttons
     const bool on[6] = { gEdgeEditMode, gLockProp, gShowHandles, gControllerLabels, false, false };
     static const char *baseNames[6] = { "EDGE", "LOCK", "GUIDES", "LABELS", "RESET", "CENTER" };
     const float op = (float) std::max(0.2, std::min(1.0, gControllerOpacity / 100.0));
-    OfxRGBAColourF white  = { 0.93f, 0.93f, 0.95f, op };
-    OfxRGBAColourF green  = { 0.35f, 0.95f, 0.45f, op };
-    OfxRGBAColourF red    = { 1.00f, 0.48f, 0.42f, op };
-    OfxRGBAColourF yellow = { 1.00f, 0.85f, 0.10f, op };
-    OfxRGBAColourF gray   = { 0.52f, 0.53f, 0.57f, op };
-
-    if (panel) {
-        OfxRGBAColourF panelCol = { 0.02f, 0.02f, 0.02f, 0.95f * op };
-        OfxPointD pc[2] = { { panel->x0, panel->y0 }, { panel->x1, panel->y1 } };
-        gDrawHost->setColour(ctx, &panelCol);
-        gDrawHost->draw(ctx, kOfxDrawPrimitiveRectangle, pc, 2);
-        OfxPointD pb[4] = { { panel->x0, panel->y0 }, { panel->x1, panel->y0 },
-                            { panel->x1, panel->y1 }, { panel->x0, panel->y1 } };
-        gDrawHost->setColour(ctx, &gray);
-        gDrawHost->setLineWidth(ctx, 1.0f);
-        gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, pb, 4);
-    }
+    OfxRGBAColourF white  = { 1.00f, 1.00f, 1.00f, op };
+    OfxRGBAColourF green  = { 0.35f, 1.00f, 0.45f, op };
+    OfxRGBAColourF red    = { 1.00f, 0.40f, 0.40f, op };
+    OfxRGBAColourF yellow = { 1.00f, 0.80f, 0.10f, op };
+    OfxRGBAColourF border = { 0.65f, 0.70f, 0.75f, op };
+    OfxRGBAColourF face   = { 0.045f, 0.055f, 0.07f, op };
 
     for (int i = 0; i < 6; ++i) {
         const bool isOn = (i < 4 && on[i]);
-        OfxRGBAColourF bg = { 0.06f, 0.06f, 0.06f, 0.97f * op };
         OfxPointD corners[2] = { { r[i].x0, r[i].y0 }, { r[i].x1, r[i].y1 } };
-        gDrawHost->setColour(ctx, &bg);
+        gDrawHost->setColour(ctx, &face);
         gDrawHost->draw(ctx, kOfxDrawPrimitiveRectangle, corners, 2);
 
-        OfxPointD border[4] = { { r[i].x0, r[i].y0 }, { r[i].x1, r[i].y0 },
-                                { r[i].x1, r[i].y1 }, { r[i].x0, r[i].y1 } };
-        gDrawHost->setColour(ctx, isOn ? &yellow : &gray);
-        gDrawHost->setLineWidth(ctx, isOn ? 1.5f : 1.0f);
-        gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, border, 4);
+        OfxPointD edge[4] = { { r[i].x0, r[i].y0 }, { r[i].x1, r[i].y0 },
+                              { r[i].x1, r[i].y1 }, { r[i].x0, r[i].y1 } };
+        gDrawHost->setColour(ctx, isOn ? &yellow : &border);
+        gDrawHost->setLineWidth(ctx, 2.0f);
+        gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, edge, 4);
 
-        // Centred text: name, plus ON/OFF for the four toggles.
+        // Centred text: name, plus ON/OFF for the four toggles (BgRemover's
+        // DETAIL ON/OFF pattern).
         char label[24];
         if (i < 4)
             snprintf(label, sizeof(label), "%s %s", baseNames[i], on[i] ? "ON" : "OFF");
         else
             snprintf(label, sizeof(label), "%s", baseNames[i]);
 
-        OfxRGBAColourF ink = (i == 4) ? red : (isOn ? green : white);
-        double cx = (r[i].x0 + r[i].x1) * 0.5;
-        double cy = (r[i].y0 + r[i].y1) * 0.5;
-        double bh = r[i].y1 - r[i].y0;
-        OfxPointD tp{ cx, cy };
-        gDrawHost->setColour(ctx, &ink);
-        OfxStatus tst = kOfxStatFailed;
-        if (gDrawHost->drawText)
-            tst = gDrawHost->drawText(ctx, label, &tp,
-                                      kOfxDrawTextAlignmentCenterH | kOfxDrawTextAlignmentCenterV);
-        if (tst != kOfxStatOK)
-            drawTinyText(ctx, label, cx, cy, bh * 0.22);
+        gDrawHost->setColour(ctx, (i == 4) ? &red : (isOn ? &green : &white));
+        drawButtonText(ctx, label, r[i]);
     }
 }
 
