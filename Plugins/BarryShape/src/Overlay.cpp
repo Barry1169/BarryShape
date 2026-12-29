@@ -413,9 +413,10 @@ static void cacheViewOrigin(OfxPropertySetHandle inArgs)
     gViewOriginValid = true;
 }
 
-// The control box uses a clean two-row layout: five 120x36 cells on the
-// first row and four centred cells on the second. The default position is
-// pinned to the viewer's bottom-left, independent of shape and click position.
+// The control box uses a clean two-row layout: five 96x36 cells on the
+// first row and four centred cells on the second. Short labels leave room
+// for readable text without squeezing ON/OFF into every button. The default
+// position is pinned to the viewer's bottom-left, independent of shape/click.
 // Controller position 1/2 remains available for the optional shape-relative
 // layouts. pts are DISPLAY-space points (only needed for those layouts).
 static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx, double psy,
@@ -427,11 +428,11 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx
     if (gControllerPos != 0 && !b.valid)
         return false;
     const double S = std::max(50.0, std::min(200.0, gControllerSize)) / 100.0;
-    // BgRemover toolbar geometry: 120x36 cells, 118x34 faces (2px gaps).
+    // Compact toolbar geometry: 96x36 cells, 94x34 faces (2px gaps).
     const double unitX = psx * S, unitY = psy * S;
     gBtnUnitX = unitX;
     gBtnUnitY = unitY;
-    const double strideW = (gControllerLabels ? 120.0 : 36.0) * unitX;
+    const double strideW = (gControllerLabels ? 96.0 : 36.0) * unitX;
     const double strideH = 36.0 * unitY;
     const double faceW = strideW - 2.0 * unitX, faceH = strideH - 2.0 * unitY;
     const double panelW = 5.0 * strideW, panelH = 2.0 * strideH;
@@ -536,7 +537,7 @@ static const unsigned char *toolbarGlyph(char c)
 
 // Draw `label` centred in button rect r, BgRemover-style. gBtnUnitX/Y
 // (set by overlayButtonRects) convert toolbar pixels to canonical units:
-// the face is 118x34 toolbar pixels with labels on, 34x34 in icon-only mode.
+// the face is 94x34 toolbar pixels with labels on, 34x34 in icon-only mode.
 static void drawButtonText(OfxDrawContextHandle ctx, const char *label, const OverlayRect &r)
 {
     const double unitX = gBtnUnitX, unitY = gBtnUnitY;
@@ -608,19 +609,11 @@ static void drawOverlayButtons(OfxDrawContextHandle ctx, const OverlayRect r[9],
         gDrawHost->setLineWidth(ctx, 1.0f);
         gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, edge, 4);
 
-        // Centred text: name, plus ON/OFF for the seven toggles. Icon-only
-        // mode uses a readable shortcut instead of blank or tiny buttons.
+        // Short names keep every label readable. Toggle state is conveyed by
+        // the yellow border and green text instead of squeezing ON/OFF into
+        // the button. Icon-only mode uses a single-letter shortcut.
         static const char *shortNames[9] = { "R", "C", "+", "E", "L", "G", "T", "R", "C" };
-        char label[24];
-        if (gControllerLabels) {
-            if (i < 7)
-                snprintf(label, sizeof(label), "%s %s", baseNames[i], on[i] ? "ON" : "OFF");
-            else
-                snprintf(label, sizeof(label), "%s", baseNames[i]);
-        } else {
-            snprintf(label, sizeof(label), "%s", shortNames[i]);
-        }
-
+        const char *label = gControllerLabels ? baseNames[i] : shortNames[i];
         gDrawHost->setColour(ctx, (i == 7) ? &red : (isOn ? &green : &white));
         drawButtonText(ctx, label, r[i]);
     }
