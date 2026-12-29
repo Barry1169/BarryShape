@@ -95,8 +95,11 @@ will not appear until you quit and relaunch it.
      keeps a corner resize proportional.
    - Drag the rotation handle to rotate around the shape's bounding-box center.
      Hold **Shift** to snap to 15-degree increments.
-   - The toolbar gets out of the way during a drag, and selecting another
-     panel does not make the shape's selection overlay disappear.
+   - The toolbar is pinned to the viewer's bottom-left in a compact two-row
+     layout, so it does not follow clicks or shape movement. It gets out of
+     the way during a drag, and selecting another panel does not make the
+     shape's selection overlay disappear. The optional Controller position
+     settings can still place it below or above the shape.
 
    Resize updates Width/Height and Rotation through the same parameters as the
    Inspector, preserving existing keys and saved settings. **Crop** drags one

@@ -372,12 +372,20 @@ static void drawSquareHandle(OfxDrawContextHandle ctx, const OfxPointD &c, doubl
 // One small on-screen control button, in display (screen-trivial) space.
 struct OverlayRect { double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0; };
 
+// A meaningful zoom change is different from an ordinary click. Resolve can
+// report slightly different viewport coordinates on successive pen events;
+// relearning the origin on every event made the toolbar drift with the mouse.
+static bool viewScaleChanged(double oldScale, double newScale)
+{
+    if (oldScale <= 0.0 || newScale <= 0.0)
+        return true;
+    return std::fabs(newScale - oldScale) / std::max(oldScale, newScale) > 0.05;
+}
+
 // Learn the viewer viewport's bottom-left corner (canonical coords) from
-// a pen event: canonical = origin + viewportPx * pixelScale. The corner
-// in canonical coords depends on the current zoom, so the PixelScale at
-// learning time is stored too - after a mouse-wheel zoom the learned
-// corner is stale and overlayButtonRects falls back to the image corner
-// until the next pen event at the new zoom recalibrates it.
+// canonical = origin + viewportPx * pixelScale. Keep that origin stable during
+// ordinary clicks. Relearn only for the first event or a real zoom change;
+// overlayButtonRects handles the interim zoom correction until then.
 static void cacheViewOrigin(OfxPropertySetHandle inArgs)
 {
     double pen[2] = { 0.0, 0.0 }, ps[2] = { 1.0, 1.0 };
@@ -392,6 +400,10 @@ static void cacheViewOrigin(OfxPropertySetHandle inArgs)
     gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &ps[1]);
     if (ps[0] <= 0.0 || ps[1] <= 0.0)
         return;
+    if (gViewOriginValid &&
+        !viewScaleChanged(gViewOriginPsX, ps[0]) &&
+        !viewScaleChanged(gViewOriginPsY, ps[1]))
+        return;
     gViewOriginX = pen[0] - vp[0] * ps[0];
     gViewOriginY = pen[1] - vp[1] * ps[1];
     gViewOriginPsX = ps[0];
@@ -401,19 +413,18 @@ static void cacheViewOrigin(OfxPropertySetHandle inArgs)
     gViewOriginValid = true;
 }
 
-// The control box: nine buttons in the existing toolbar geometry - 120x36
-// cells with 118x34 faces (2px gaps), no enclosing panel - laid out 3x3.
-// Anchored bottom-left of the viewer by default; Controller position can
-// move it below/above the shape. Rows top-to-bottom:
-// RESIZE CROP ADD PT / EDGE LOCK GUIDES / LABELS RESET CENTER.
-// pts are DISPLAY-space points (only needed for shape-relative anchors).
+// The control box uses a clean two-row layout: five 120x36 cells on the
+// first row and four centred cells on the second. The default position is
+// pinned to the viewer's bottom-left, independent of shape and click position.
+// Controller position 1/2 remains available for the optional shape-relative
+// layouts. pts are DISPLAY-space points (only needed for those layouts).
 static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx, double psy,
                                OverlayRect out[9], OverlayRect *panelOut)
 {
-    if (dispPts.empty() || psx <= 0.0 || psy <= 0.0)
+    if (psx <= 0.0 || psy <= 0.0)
         return false;
     BBox b = bboxOf(dispPts);
-    if (!b.valid)
+    if (gControllerPos != 0 && !b.valid)
         return false;
     const double S = std::max(50.0, std::min(200.0, gControllerSize)) / 100.0;
     // BgRemover toolbar geometry: 120x36 cells, 118x34 faces (2px gaps).
@@ -423,7 +434,7 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx
     const double strideW = (gControllerLabels ? 120.0 : 36.0) * unitX;
     const double strideH = 36.0 * unitY;
     const double faceW = strideW - 2.0 * unitX, faceH = strideH - 2.0 * unitY;
-    const double panelW = 3.0 * strideW, panelH = 3.0 * strideH;
+    const double panelW = 5.0 * strideW, panelH = 2.0 * strideH;
     const double marginX = 8.0 * psx, marginY = 8.0 * psy;
 
     double x = marginX, y = marginY;
@@ -434,24 +445,22 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx
         x = b.x0;
         y = b.y1 + marginY;
     } else if (gViewOriginValid) {
-                                        // Pinned to the viewer corner. If the zoom
-                                        // changed since the corner was learned (mouse
-                                        // wheel, no pen event needed), extrapolate:
-                                        // zooming scales canonical->screen about the
-                                        // zoom centre (last pen point), so the corner
-                                        // moves to anchor-(anchor-origin)*(ps/psAtLearn).
-                                        // The next mouse move recalibrates exactly.
+                                        // Pinned to the viewer corner. If zoom changed
+                                        // since the corner was learned (mouse wheel, no
+                                        // pen event needed), extrapolate about the last
+                                        // reference point. Ordinary clicks do not move
+                                        // this origin because cacheViewOrigin keeps it stable.
         double ox = gViewOriginX, oy = gViewOriginY;
-        if (gViewOriginPsX > 0.0 && std::fabs(psx - gViewOriginPsX) / gViewOriginPsX >= 0.02)
+        if (gViewOriginPsX > 0.0 && viewScaleChanged(gViewOriginPsX, psx))
             ox = gViewAnchorX - (gViewAnchorX - gViewOriginX) * (psx / gViewOriginPsX);
-        if (gViewOriginPsY > 0.0 && std::fabs(psy - gViewOriginPsY) / gViewOriginPsY >= 0.02)
+        if (gViewOriginPsY > 0.0 && viewScaleChanged(gViewOriginPsY, psy))
             oy = gViewAnchorY - (gViewAnchorY - gViewOriginY) * (psy / gViewOriginPsY);
         x = ox + marginX;
         y = oy + marginY;
-    } else {                            // before the first pen event: straddle the
-                                        // image's bottom-left corner (AI app style)
-        x = 56.0 * psx * S - panelW;
-        y = -2.0 * psy;
+    } else {                            // before the first pen event: use the frame's
+                                        // bottom-left, never a click/shape-relative anchor
+        x = marginX;
+        y = marginY;
     }
     if (gControllerPos != 0) {          // shape-relative anchors clamp inside the frame
         if (gFrameExt[0] > 0.0) {
@@ -473,10 +482,14 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx
         panelOut->x1 = x + panelW; panelOut->y1 = y + panelH;
     }
     for (int i = 0; i < 9; ++i) {
-        int col = i % 3, row = i / 3;   // row 0 = top row (display Y is up)
-        out[i].x0 = x + col * strideW;
+        int row = i / 5;                // row 0 = top row (display Y is up)
+        int col = i % 5;
+        // Five buttons on top, four centred underneath, like a compact
+        // toolbar rather than a large block covering the shape.
+        double rowOffset = (row == 1) ? 0.5 * strideW : 0.0;
+        out[i].x0 = x + rowOffset + col * strideW;
         out[i].x1 = out[i].x0 + faceW;
-        out[i].y0 = y + (2 - row) * strideH;
+        out[i].y0 = y + (1 - row) * strideH;
         out[i].y1 = out[i].y0 + faceH;
     }
     return true;
@@ -484,10 +497,10 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx
 
 // Toolbar lettering: the AI Background Remover's own tiny 5x7 bitmap font
 // (letter() in its BrushOverlay.cpp), drawn as filled rectangles with the
-// Draw suite - same glyphs, same 1.7 scale, same centring math, so the
-// text looks identical on every host (no reliance on host drawText, and
-// no overflow: the scale shrinks only if a label would not fit its face).
-// G and K are added in the same style for BarryShape's button names.
+// Draw suite - same glyph style and centring math, with a larger scale for
+// readable labels on every host (no reliance on host drawText). The scale
+// shrinks only if a label would not fit its face; Z and + complete the
+// BarryShape button alphabet.
 static const unsigned char *toolbarGlyph(char c)
 {
     static const unsigned char blank[7] = { 0, 0, 0, 0, 0, 0, 0 };
@@ -514,6 +527,8 @@ static const unsigned char *toolbarGlyph(char c)
     case 'U': { static const unsigned char p[7] = { 17, 17, 17, 17, 17, 17, 14 }; return p; }
     case 'V': { static const unsigned char p[7] = { 17, 17, 17, 17, 17, 10, 4 }; return p; }
     case 'X': { static const unsigned char p[7] = { 17, 17, 10, 4, 10, 17, 17 }; return p; }
+    case 'Z': { static const unsigned char p[7] = { 31, 1, 2, 4, 8, 16, 31 }; return p; }
+    case '+': { static const unsigned char p[7] = { 0, 4, 4, 31, 4, 4, 0 }; return p; }
     case '-': { static const unsigned char p[7] = { 0, 0, 0, 31, 0, 0, 0 }; return p; }
     default:    return blank;
     }
@@ -521,7 +536,7 @@ static const unsigned char *toolbarGlyph(char c)
 
 // Draw `label` centred in button rect r, BgRemover-style. gBtnUnitX/Y
 // (set by overlayButtonRects) convert toolbar pixels to canonical units:
-// the face is 118x34 toolbar pixels with labels on, 34x34 with labels off.
+// the face is 118x34 toolbar pixels with labels on, 34x34 in icon-only mode.
 static void drawButtonText(OfxDrawContextHandle ctx, const char *label, const OverlayRect &r)
 {
     const double unitX = gBtnUnitX, unitY = gBtnUnitY;
@@ -533,7 +548,7 @@ static void drawButtonText(OfxDrawContextHandle ctx, const char *label, const Ov
     const double availW = faceWpx - 6.0;
     if (availW < 1.0)
         return;
-    double scale = 1.7;                                                     // BgRemover scale
+    double scale = 2.0;                                                     // larger, readable labels
     scale = std::min(scale, availW / (len * 6 - 1));
     scale = std::min(scale, (faceHpx - 4.0) / 7.0);
     if (scale <= 0.05)
@@ -590,15 +605,21 @@ static void drawOverlayButtons(OfxDrawContextHandle ctx, const OverlayRect r[9],
         OfxPointD edge[4] = { { r[i].x0, r[i].y0 }, { r[i].x1, r[i].y0 },
                               { r[i].x1, r[i].y1 }, { r[i].x0, r[i].y1 } };
         gDrawHost->setColour(ctx, isOn ? &yellow : &border);
-        gDrawHost->setLineWidth(ctx, 2.0f);
+        gDrawHost->setLineWidth(ctx, 1.0f);
         gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, edge, 4);
 
-        // Centred text: name, plus ON/OFF for the seven toggles.
+        // Centred text: name, plus ON/OFF for the seven toggles. Icon-only
+        // mode uses a readable shortcut instead of blank or tiny buttons.
+        static const char *shortNames[9] = { "R", "C", "+", "E", "L", "G", "T", "R", "C" };
         char label[24];
-        if (i < 7)
-            snprintf(label, sizeof(label), "%s %s", baseNames[i], on[i] ? "ON" : "OFF");
-        else
-            snprintf(label, sizeof(label), "%s", baseNames[i]);
+        if (gControllerLabels) {
+            if (i < 7)
+                snprintf(label, sizeof(label), "%s %s", baseNames[i], on[i] ? "ON" : "OFF");
+            else
+                snprintf(label, sizeof(label), "%s", baseNames[i]);
+        } else {
+            snprintf(label, sizeof(label), "%s", shortNames[i]);
+        }
 
         gDrawHost->setColour(ctx, (i == 7) ? &red : (isOn ? &green : &white));
         drawButtonText(ctx, label, r[i]);
