@@ -866,8 +866,9 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         // but cancel a drag if its viewer disappears halfway through a gesture.
         const void *effectInst = overlayInstance(inArgs, handle);
         if (effectInst) {
-            OverlayStateGuard stateGuard(effectInst);
-            cancelDrag(gState);
+            auto it = gOverlayStates.find(effectInst);
+            if (it != gOverlayStates.end())
+                cancelDrag(it->second);
         }
         return kOfxStatOK;
     }
