@@ -66,13 +66,12 @@ struct OverlayState {
     bool   gLockProp = false;                          // corner drags keep proportions
     bool   gControllerLabels = true;                   // names written on the viewer buttons
     double gControllerSize = 100.0;                    // button bar size, percent
-    int    gControllerPos = 0;                         // 0 bottom-left, 1 below shape, 2 above shape
     double gControllerOpacity = 90.0;                  // button bar opacity, percent
     double gBtnUnitX = 1.0, gBtnUnitY = 1.0;           // canonical units per toolbar pixel
-    bool   gViewOriginValid = false;                   // viewer corner learned at current zoom?
+    bool   gViewOriginValid = false;                   // viewer corner calibrated from pen/viewport data?
     double gViewOriginX = 0.0, gViewOriginY = 0.0;     // canonical coords of the viewer viewport's (0,0)
-    double gViewOriginPsX = 0.0, gViewOriginPsY = 0.0; // PixelScale when it was learned
-    double gViewAnchorX = 0.0, gViewAnchorY = 0.0;     // pen's canonical point then
+    double gViewOriginPsX = 0.0, gViewOriginPsY = 0.0; // PixelScale at calibration
+    double gViewAnchorX = 0.0, gViewAnchorY = 0.0;     // pen's canonical point at calibration
 
     // What a drag grabbed (set on PenDown, used on PenMotion until PenUp).
     DragMode gDragMode = DM_None;
@@ -138,7 +137,6 @@ static void cancelDrag(OverlayState &state)
 #define gLockProp (gState.gLockProp)
 #define gControllerLabels (gState.gControllerLabels)
 #define gControllerSize (gState.gControllerSize)
-#define gControllerPos (gState.gControllerPos)
 #define gControllerOpacity (gState.gControllerOpacity)
 #define gBtnUnitX (gState.gBtnUnitX)
 #define gBtnUnitY (gState.gBtnUnitY)
@@ -386,24 +384,27 @@ static void drawSquareHandle(OfxDrawContextHandle ctx, const OfxPointD &c, doubl
     gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, sq, 4);
 }
 
-// One small on-screen control button, in display (screen-trivial) space.
+// One small on-screen control button, in canonical display coordinates.
 struct OverlayRect { double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0; };
+constexpr int kToolbarButtonCount = 6;
 
-// A meaningful zoom change is different from an ordinary click. Resolve can
-// report slightly different viewport coordinates on successive pen events;
-// relearning the origin on every event made the toolbar drift with the mouse.
+// A meaningful zoom change is different from an ordinary click. This is used
+// only to extrapolate the viewport anchor when a Draw arrives before the next
+// pen event; ordinary pen movement is recalibrated directly below.
 static bool viewScaleChanged(double oldScale, double newScale)
 {
-    if (oldScale <= 0.0 || newScale <= 0.0)
+    if (oldScale <= 0.0 || newScale <= 0.0 ||
+        !std::isfinite(oldScale) || !std::isfinite(newScale))
         return true;
-    return std::fabs(newScale - oldScale) / std::max(oldScale, newScale) > 0.05;
+    return std::fabs(newScale - oldScale) > 1e-9 * std::max(1.0, std::max(oldScale, newScale));
 }
 
 // Learn the viewer viewport's bottom-left corner (canonical coords) from
-// canonical = origin + viewportPx * pixelScale. Keep that origin stable during
-// ordinary clicks. Relearn only for the first event or a real zoom change;
-// overlayButtonRects handles the interim zoom correction until then.
-static void cacheViewOrigin(OfxPropertySetHandle inArgs)
+// canonical = origin + viewportPx * pixelScale. During ordinary viewer
+// movement, relearn on every pen event so panning and zooming are tracked.
+// During a shape drag, keep the existing anchor so the toolbar cannot follow
+// the pointer. If the host omits pen data, the previous anchor is retained.
+static void cacheViewOrigin(OfxPropertySetHandle inArgs, bool force)
 {
     double pen[2] = { 0.0, 0.0 }, ps[2] = { 1.0, 1.0 };
     int vp[2] = { 0, 0 };
@@ -413,16 +414,23 @@ static void cacheViewOrigin(OfxPropertySetHandle inArgs)
     if (gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 0, &vp[0]) != kOfxStatOK ||
         gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 1, &vp[1]) != kOfxStatOK)
         return;
-    gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &ps[0]);
-    gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &ps[1]);
-    if (ps[0] <= 0.0 || ps[1] <= 0.0)
+    // Hosts may use -1,-1 for an unavailable pen viewport position.
+    if (vp[0] < 0 || vp[1] < 0)
         return;
-    if (gViewOriginValid &&
-        !viewScaleChanged(gViewOriginPsX, ps[0]) &&
-        !viewScaleChanged(gViewOriginPsY, ps[1]))
+    if (gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &ps[0]) != kOfxStatOK ||
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &ps[1]) != kOfxStatOK)
         return;
-    gViewOriginX = pen[0] - vp[0] * ps[0];
-    gViewOriginY = pen[1] - vp[1] * ps[1];
+    if (ps[0] <= 0.0 || ps[1] <= 0.0 ||
+        !std::isfinite(ps[0]) || !std::isfinite(ps[1]))
+        return;
+    if (gViewOriginValid && !force)
+        return;
+
+    double ox = 0.0, oy = 0.0;
+    if (!viewOriginFromPen(pen[0], pen[1], vp[0], vp[1], ps[0], ps[1], ox, oy))
+        return;
+    gViewOriginX = ox;
+    gViewOriginY = oy;
     gViewOriginPsX = ps[0];
     gViewOriginPsY = ps[1];
     gViewAnchorX = pen[0];
@@ -430,82 +438,47 @@ static void cacheViewOrigin(OfxPropertySetHandle inArgs)
     gViewOriginValid = true;
 }
 
-// The control box uses a clean two-row layout: five 96x36 cells on the
-// first row and four centred cells on the second. Short labels leave room
-// for readable text without squeezing ON/OFF into every button. The default
-// position is pinned to the viewer's bottom-left, independent of shape/click.
-// Controller position 1/2 remains available for the optional shape-relative
-// layouts. pts are DISPLAY-space points (only needed for those layouts).
-static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx, double psy,
-                               OverlayRect out[9], OverlayRect *panelOut)
+// Six buttons in a compact 3x2 layout. The toolbar is always anchored to the
+// viewer, never to the shape or to a saved shape-relative position.
+static bool overlayButtonRects(double psx, double psy,
+                               OverlayRect out[kToolbarButtonCount], OverlayRect *panelOut)
 {
-    if (psx <= 0.0 || psy <= 0.0)
-        return false;
-    BBox b = bboxOf(dispPts);
-    if (gControllerPos != 0 && !b.valid)
-        return false;
+    if (!std::isfinite(psx) || psx <= 0.0)
+        psx = (gViewOriginValid && gViewOriginPsX > 0.0) ? gViewOriginPsX : 1.0;
+    if (!std::isfinite(psy) || psy <= 0.0)
+        psy = (gViewOriginValid && gViewOriginPsY > 0.0) ? gViewOriginPsY : 1.0;
+
     const double S = std::max(50.0, std::min(200.0, gControllerSize)) / 100.0;
-    // Compact toolbar geometry: 96x36 cells, 94x34 faces (2px gaps).
     const double unitX = psx * S, unitY = psy * S;
     gBtnUnitX = unitX;
     gBtnUnitY = unitY;
-    const double strideW = (gControllerLabels ? 96.0 : 36.0) * unitX;
-    const double strideH = 36.0 * unitY;
+    const double strideW = (gControllerLabels ? 112.0 : 36.0) * unitX;
+    const double strideH = 40.0 * unitY;
     const double faceW = strideW - 2.0 * unitX, faceH = strideH - 2.0 * unitY;
-    const double panelW = 5.0 * strideW, panelH = 2.0 * strideH;
+    const double panelW = 3.0 * strideW, panelH = 2.0 * strideH;
     const double marginX = 8.0 * psx, marginY = 8.0 * psy;
 
     double x = marginX, y = marginY;
-    if (gControllerPos == 1) {          // below the shape (south), left-aligned
-        x = b.x0;
-        y = b.y0 - marginY - panelH;
-    } else if (gControllerPos == 2) {   // above the shape (north), left-aligned
-        x = b.x0;
-        y = b.y1 + marginY;
-    } else if (gViewOriginValid) {
-                                        // Pinned to the viewer corner. If zoom changed
-                                        // since the corner was learned (mouse wheel, no
-                                        // pen event needed), extrapolate about the last
-                                        // reference point. Ordinary clicks do not move
-                                        // this origin because cacheViewOrigin keeps it stable.
+    if (gViewOriginValid) {
+        // If zoom changed since the last pen event, extrapolate the viewport
+        // origin about the last reference point until that event arrives.
         double ox = gViewOriginX, oy = gViewOriginY;
         if (gViewOriginPsX > 0.0 && viewScaleChanged(gViewOriginPsX, psx))
-            ox = gViewAnchorX - (gViewAnchorX - gViewOriginX) * (psx / gViewOriginPsX);
+            ox = viewOriginAtScale(gViewAnchorX, gViewOriginX, gViewOriginPsX, psx);
         if (gViewOriginPsY > 0.0 && viewScaleChanged(gViewOriginPsY, psy))
-            oy = gViewAnchorY - (gViewAnchorY - gViewOriginY) * (psy / gViewOriginPsY);
+            oy = viewOriginAtScale(gViewAnchorY, gViewOriginY, gViewOriginPsY, psy);
         x = ox + marginX;
         y = oy + marginY;
-    } else {                            // before the first pen event: use the frame's
-                                        // bottom-left, never a click/shape-relative anchor
-        x = marginX;
-        y = marginY;
-    }
-    if (gControllerPos != 0) {          // shape-relative anchors clamp inside the frame
-        if (gFrameExt[0] > 0.0) {
-            double maxX = gFrameExt[0] - marginX - panelW;
-            x = (maxX >= marginX) ? std::max(marginX, std::min(x, maxX)) : marginX;
-        } else if (x < marginX) {
-            x = marginX;
-        }
-        if (gFrameExt[1] > 0.0) {
-            double maxY = gFrameExt[1] - marginY - panelH;
-            y = (maxY >= marginY) ? std::max(marginY, std::min(y, maxY)) : marginY;
-        } else if (y < marginY) {
-            y = marginY;
-        }
     }
 
     if (panelOut) {
         panelOut->x0 = x; panelOut->y0 = y;
         panelOut->x1 = x + panelW; panelOut->y1 = y + panelH;
     }
-    for (int i = 0; i < 9; ++i) {
-        int row = i / 5;                // row 0 = top row (display Y is up)
-        int col = i % 5;
-        // Five buttons on top, four centred underneath, like a compact
-        // toolbar rather than a large block covering the shape.
-        double rowOffset = (row == 1) ? 0.5 * strideW : 0.0;
-        out[i].x0 = x + rowOffset + col * strideW;
+    for (int i = 0; i < kToolbarButtonCount; ++i) {
+        const int row = i / 3;          // row 0 = top row (display Y is up)
+        const int col = i % 3;
+        out[i].x0 = x + col * strideW;
         out[i].x1 = out[i].x0 + faceW;
         out[i].y0 = y + (1 - row) * strideH;
         out[i].y1 = out[i].y0 + faceH;
@@ -551,7 +524,7 @@ static const unsigned char *toolbarGlyph(char c)
 
 // Draw `label` centred in button rect r, BgRemover-style. gBtnUnitX/Y
 // (set by overlayButtonRects) convert toolbar pixels to canonical units:
-// the face is 94x34 toolbar pixels with labels on, 34x34 in icon-only mode.
+// the face is 110x38 toolbar pixels with labels on, 34x38 in icon-only mode.
 static void drawButtonText(OfxDrawContextHandle ctx, const char *label, const OverlayRect &r)
 {
     const int len = (int) std::strlen(label);
@@ -602,33 +575,33 @@ static void drawButtonText(OfxDrawContextHandle ctx, const char *label, const Ov
     }
 }
 
-// Draw the control box exactly like the AI Background Remover toolbar
-// (its drawToolbar): dark blue-gray faces (0.045, 0.055, 0.07), 2px
-// borders - yellow (1, 0.8, 0.1) for a toggle that is ON, grey-blue
-// (0.65, 0.7, 0.75) otherwise - and no enclosing panel rectangle.
-// Text colours follow that toolbar's rules: green (0.35, 1, 0.45) for
-// the ON toggles (its add-type buttons), red (1, 0.4, 0.4) for RESET
-// (its remove-type buttons), white otherwise. The Controller opacity
-// slider scales every alpha, as before.
-static void drawOverlayButtons(OfxDrawContextHandle ctx, const OverlayRect r[9], const OverlayRect *panel)
+// Draw the six viewer toggles with dark faces, yellow active borders, and
+// green active labels. GUIDES, RESET and CENTER are deliberately not viewer
+// buttons; their underlying parameters remain available in the Inspector.
+static void drawOverlayButtons(OfxDrawContextHandle ctx,
+                               const OverlayRect r[kToolbarButtonCount],
+                               const OverlayRect *panel)
 {
-    (void) panel;   // like BgRemover, there is no panel behind the buttons
-    const bool on[9] = { gResizeMode, gCropMode, gAddPointMode,
-                         gEdgeEditMode, gLockProp, gShowHandles,
-                         gControllerLabels, false, false };
-    static const char *baseNames[9] = { "RESIZE", "CROP", "ADD PT",
-                                        "EDGE", "LOCK", "GUIDES",
-                                        "LABELS", "RESET", "CENTER" };
+    (void) panel;   // no enclosing panel behind the buttons
+    const bool on[kToolbarButtonCount] = {
+        gResizeMode, gCropMode, gAddPointMode,
+        gEdgeEditMode, gLockProp, gControllerLabels
+    };
+    static const char *baseNames[kToolbarButtonCount] = {
+        "RESIZE", "CROP", "ADD PT", "EDGE", "LOCK", "LABELS"
+    };
+    static const char *shortNames[kToolbarButtonCount] = {
+        "R", "C", "+", "E", "L", "T"
+    };
     const float op = (float) std::max(0.2, std::min(1.0, gControllerOpacity / 100.0));
     OfxRGBAColourF white  = { 1.00f, 1.00f, 1.00f, op };
     OfxRGBAColourF green  = { 0.35f, 1.00f, 0.45f, op };
-    OfxRGBAColourF red    = { 1.00f, 0.40f, 0.40f, op };
     OfxRGBAColourF yellow = { 1.00f, 0.80f, 0.10f, op };
     OfxRGBAColourF border = { 0.65f, 0.70f, 0.75f, op };
     OfxRGBAColourF face   = { 0.045f, 0.055f, 0.07f, op };
 
-    for (int i = 0; i < 9; ++i) {
-        const bool isOn = (i < 7 && on[i]);
+    for (int i = 0; i < kToolbarButtonCount; ++i) {
+        const bool isOn = on[i];
         OfxPointD corners[2] = { { r[i].x0, r[i].y0 }, { r[i].x1, r[i].y1 } };
         gDrawHost->setColour(ctx, &face);
         gDrawHost->draw(ctx, kOfxDrawPrimitiveRectangle, corners, 2);
@@ -639,12 +612,8 @@ static void drawOverlayButtons(OfxDrawContextHandle ctx, const OverlayRect r[9],
         gDrawHost->setLineWidth(ctx, 1.0f);
         gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, edge, 4);
 
-        // Short names keep every label readable. Toggle state is conveyed by
-        // the yellow border and green text instead of squeezing ON/OFF into
-        // the button. Icon-only mode uses a single-letter shortcut.
-        static const char *shortNames[9] = { "R", "C", "+", "E", "L", "G", "T", "R", "C" };
         const char *label = gControllerLabels ? baseNames[i] : shortNames[i];
-        gDrawHost->setColour(ctx, (i == 7) ? &red : (isOn ? &green : &white));
+        gDrawHost->setColour(ctx, isOn ? &green : &white);
         drawButtonText(ctx, label, r[i]);
     }
 }
@@ -830,9 +799,6 @@ static bool loadPolygonParam(OfxPropertySetHandle inArgs, const void *inst)
         double dv = 100.0;
         if (vals.readDouble(pname::kControllerSize, dv))
             gControllerSize = std::max(50.0, std::min(200.0, dv));
-        int iv = 0;
-        if (vals.readInt(pname::kControllerPos, iv))
-            gControllerPos = std::max(0, std::min(2, iv));
         dv = 90.0;
         if (vals.readDouble(pname::kControllerOpacity, dv))
             gControllerOpacity = std::max(20.0, std::min(100.0, dv));
@@ -909,7 +875,9 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         void *ctxPtr = nullptr;
         gPropHost->propGetPointer(inArgs, kOfxInteractPropDrawContext, 0, &ctxPtr);
         OfxDrawContextHandle ctx = (OfxDrawContextHandle) ctxPtr;
-        if (!gSelectedInstance && inst) gSelectedInstance = inst;
+        if (!gSelectedInstance ||
+            gOverlayStates.find(gSelectedInstance) == gOverlayStates.end())
+            gSelectedInstance = inst;
         const bool canvasSelected = gSelectedInstance == inst;
 
         if (!loadPolygonParam(inArgs, inst)) {
@@ -940,8 +908,8 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
                 double ps[2] = { 1.0, 1.0 };
                 gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &ps[0]);
                 gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &ps[1]);
-                OverlayRect rects[9], panel;
-                if (overlayButtonRects(mo, ps[0], ps[1], rects, &panel))
+                OverlayRect rects[kToolbarButtonCount], panel;
+                if (overlayButtonRects(ps[0], ps[1], rects, &panel))
                     drawOverlayButtons(ctx, rects, &panel);
             }
             return kOfxStatOK;
@@ -1110,8 +1078,8 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         // visible with guides off and while a drag is in progress: hiding it
         // on PenDown makes the toolbar appear to vanish during normal clicks.
         if (canvasSelected) {
-            OverlayRect rects[9], panel;
-            if (overlayButtonRects(gPoints, pscale[0], pscale[1], rects, &panel))
+            OverlayRect rects[kToolbarButtonCount], panel;
+            if (overlayButtonRects(pscale[0], pscale[1], rects, &panel))
                 drawOverlayButtons(ctx, rects, &panel);
         }
 
@@ -1120,7 +1088,7 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
 
     // ------------------------------------------------------------- PenDown
     if (strcmp(action, kOfxInteractActionPenDown) == 0) {
-        cacheViewOrigin(inArgs);
+        cacheViewOrigin(inArgs, true);
         if (!loadPolygonParam(inArgs, inst))
             return kOfxStatReplyDefault;
 
@@ -1155,68 +1123,42 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         }
 
         // ---- 0) On-screen control box ------------------------------------
-        // EDGE / LOCK / GUIDES / LABELS toggle their Inspector parameters;
-        // RESET zeroes scale/width/height/rotation/offset, CENTER zeroes
-        // the offsets. Clicking starts no drag.
+        // Six toggles remain. GUIDES, RESET and CENTER are intentionally not
+        // viewer buttons; their parameters remain available in the Inspector.
         {
-            std::vector<OfxPointD> dispPts;
-            if (gTrackActive) {
-                dispPts = trackOutlineDisplay();
-            } else {
-                dispPts = gPoints;
-                for (OfxPointD &p : dispPts)
-                    p = shapeToDisplay(p);
-            }
-            OverlayRect rects[9], panel;
-            if (overlayButtonRects(dispPts, scale[0], scale[1], rects, &panel)) {
-                for (int i = 0; i < 9; ++i) {
+            OverlayRect rects[kToolbarButtonCount], panel;
+            if (overlayButtonRects(scale[0], scale[1], rects, &panel)) {
+                for (int i = 0; i < kToolbarButtonCount; ++i) {
                     if (rawPen.x >= rects[i].x0 && rawPen.x <= rects[i].x1 &&
                         rawPen.y >= rects[i].y0 && rawPen.y <= rects[i].y1) {
-                        void *binst = nullptr;
-                        gPropHost->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &binst);
-                        if (binst) {
-                            OfxParamSetHandle bps = nullptr;
-                            gEffectHost->getParamSet((OfxImageEffectHandle) binst, &bps);
+                        OfxParamSetHandle bps = nullptr;
+                        gEffectHost->getParamSet((OfxImageEffectHandle) inst, &bps);
+                        if (bps) {
                             double bt = 0.0;
                             gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &bt);
                             const ParamValues bvals(bps, bt);
+                            const char *names[kToolbarButtonCount] = {
+                                pname::kResizeMode, pname::kCropMode, pname::kAddPointMode,
+                                pname::kEdgeEditMode, pname::kLockProportions,
+                                pname::kControllerLabels
+                            };
+                            bool cur[kToolbarButtonCount] = {
+                                gResizeMode, gCropMode, gAddPointMode,
+                                gEdgeEditMode, gLockProp, gControllerLabels
+                            };
+                            const bool next = !cur[i];
                             gParamHost->paramEditBegin(bps, "Viewer button");
-                            if (i < 7) {
-                                const char *names[7] = {
-                                    pname::kResizeMode, pname::kCropMode, pname::kAddPointMode,
-                                    pname::kEdgeEditMode, pname::kLockProportions,
-                                    pname::kShowHandles, pname::kControllerLabels
-                                };
-                                bool cur[7] = {
-                                    gResizeMode, gCropMode, gAddPointMode, gEdgeEditMode,
-                                    gLockProp, gShowHandles, gControllerLabels
-                                };
-                                const bool next = !cur[i];
-                                bvals.setBool(names[i], next);
-                                // Update the local view immediately; the next Draw
-                                // reads the same value back from the host.
-                                if (i == 0) gResizeMode = next;
-                                else if (i == 1) gCropMode = next;
-                                else if (i == 2) gAddPointMode = next;
-                                else if (i == 3) gEdgeEditMode = next;
-                                else if (i == 4) gLockProp = next;
-                                else if (i == 5) gShowHandles = next;
-                                else gControllerLabels = next;
-                            } else if (i == 7) {   // RESET: transforms back to defaults
-                                bvals.setDouble(pname::kShapeScale, 100.0);
-                                bvals.setDouble(pname::kShapeWidth, 100.0);
-                                bvals.setDouble(pname::kShapeHeight, 100.0);
-                                bvals.setDouble(pname::kShapeRotation, 0.0);
-                                bvals.setDouble(pname::kOffsetX, 0.0);
-                                bvals.setDouble(pname::kOffsetY, 0.0);
-                            } else {               // CENTER: offsets to zero
-                                bvals.setDouble(pname::kOffsetX, 0.0);
-                                bvals.setDouble(pname::kOffsetY, 0.0);
-                            }
+                            bvals.setBool(names[i], next);
+                            // Update the local view immediately; the next Draw
+                            // reads the same value back from the host.
+                            if (i == 0) gResizeMode = next;
+                            else if (i == 1) gCropMode = next;
+                            else if (i == 2) gAddPointMode = next;
+                            else if (i == 3) gEdgeEditMode = next;
+                            else if (i == 4) gLockProp = next;
+                            else gControllerLabels = next;
                             gParamHost->paramEditEnd(bps);
-                            logLine(i < 7 ? "viewer button: toggle updated"
-                                   : i == 7 ? "viewer button: transform reset"
-                                            : "viewer button: shape centred");
+                            logLine("viewer button: toggle updated");
                         }
                         return kOfxStatOK;
                     }
@@ -1450,7 +1392,9 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
 
     // ----------------------------------------------------------- PenMotion
     if (strcmp(action, kOfxInteractActionPenMotion) == 0) {
-        cacheViewOrigin(inArgs);
+        // Relearn while the viewer is being moved; freeze it during a shape
+        // gesture so the toolbar remains stationary until PenUp.
+        cacheViewOrigin(inArgs, gDragMode == DM_None && gDragIndex < 0);
         if (gDragMode == DM_None && gDragIndex < 0)
             return kOfxStatReplyDefault;
 
@@ -1643,6 +1587,7 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
 
     // --------------------------------------------------------------- PenUp
     if (strcmp(action, kOfxInteractActionPenUp) == 0) {
+        cacheViewOrigin(inArgs, true);
         const bool wasDragging = gDragMode != DM_None || gDragIndex >= 0;
         // Always clear the local gesture, even if the host delivered PenUp
         // after a focus change. A stale drag would otherwise hide the UI on

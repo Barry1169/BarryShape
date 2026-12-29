@@ -112,6 +112,7 @@ constexpr const char *kLockProportions = "lockProportions";
 constexpr const char *kShowHandles = "showHandles";
 constexpr const char *kControllerLabels = "controllerLabels";
 constexpr const char *kControllerSize = "controllerSize";
+// Legacy saved-project value; the toolbar is now always viewer-fixed.
 constexpr const char *kControllerPos = "controllerPos";
 constexpr const char *kControllerOpacity = "controllerOpacity";
 

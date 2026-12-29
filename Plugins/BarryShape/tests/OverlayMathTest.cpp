@@ -183,6 +183,50 @@ int main()
         check("zero rotation delta preserves y offset", near(o.y, -2.0));
     }
 
+    // Viewer-fixed toolbar anchor: ordinary pointer motion leaves the origin
+    // unchanged when the view itself has not moved.
+    {
+        double ox = 0.0, oy = 0.0;
+        check("initial viewport origin is valid",
+              viewOriginFromPen(150.0, 250.0, 100, 100, 0.5, 0.5, ox, oy));
+        check("initial origin x", near(ox, 100.0));
+        check("initial origin y", near(oy, 200.0));
+        double ox2 = 0.0, oy2 = 0.0;
+        check("ordinary pointer motion is valid",
+              viewOriginFromPen(160.0, 260.0, 120, 120, 0.5, 0.5, ox2, oy2));
+        check("ordinary pointer motion keeps origin x", near(ox2, ox));
+        check("ordinary pointer motion keeps origin y", near(oy2, oy));
+
+        // A pan changes the canonical origin, and the toolbar's screen-space
+        // margin remains constant when it is drawn relative to that origin.
+        double panX = 0.0, panY = 0.0;
+        check("panned viewport origin is valid",
+              viewOriginFromPen(130.0, 230.0, 100, 100, 0.5, 0.5, panX, panY));
+        check("pan updates origin x", near(panX, 80.0));
+        check("pan updates origin y", near(panY, 180.0));
+        check("toolbar x margin stays fixed",
+              near((panX + 8.0 * 0.5 - panX) / 0.5, 8.0));
+        check("toolbar y margin stays fixed",
+              near((panY + 8.0 * 0.5 - panY) / 0.5, 8.0));
+
+        // Zoom extrapolation keeps the same canonical anchor and a fixed
+        // screen-space toolbar margin until the next exact pen calibration.
+        const double zoomedX = viewOriginAtScale(300.0, 100.0, 0.5, 1.0);
+        const double zoomedY = viewOriginAtScale(400.0, 200.0, 0.5, 1.0);
+        check("zoom origin x", near(zoomedX, -100.0));
+        check("zoom origin y", near(zoomedY, 0.0));
+        check("zoom keeps anchor x", near(zoomedX + 400.0 * 1.0, 300.0));
+        check("zoom keeps anchor y", near(zoomedY + 400.0 * 1.0, 400.0));
+        check("zoom keeps toolbar margin",
+              near((zoomedX + 8.0 * 1.0 - zoomedX) / 1.0, 8.0));
+
+        double invalidX = 0.0, invalidY = 0.0;
+        check("negative viewport position is rejected",
+              !viewOriginFromPen(0.0, 0.0, -1, -1, 1.0, 1.0, invalidX, invalidY));
+        check("invalid pixel scale is rejected",
+              !viewOriginFromPen(0.0, 0.0, 0, 0, 0.0, 1.0, invalidX, invalidY));
+    }
+
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

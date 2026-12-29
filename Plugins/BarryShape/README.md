@@ -95,12 +95,13 @@ will not appear until you quit and relaunch it.
      keeps a corner resize proportional.
    - Drag the rotation handle to rotate around the shape's bounding-box center.
      Hold **Shift** to snap to 15-degree increments.
-   - The toolbar is pinned to the viewer's bottom-left in a compact two-row
-     layout with short labels, so it does not follow clicks or shape movement.
-     Yellow borders and green text indicate enabled toggles; the optional
-     Controller position settings can still place it below or above the shape.
-     It remains visible and stationary during drags, and selecting another panel does
-     not make the shape's selection overlay disappear.
+   - The toolbar uses six buttons—RESIZE, CROP, ADD PT, EDGE, LOCK, and LABELS—in
+     a compact 3x2 layout anchored to the viewer rather than the shape. It stays
+     visible during drags, and viewer pen movement updates its viewport anchor.
+     GUIDES, RESET, and CENTER are no longer viewer buttons; Show viewer handles
+     and the transform/offset parameters remain in the Inspector. The legacy
+     Controller position value is retained for saved-project compatibility but no
+     longer moves the toolbar. Yellow borders and green text indicate enabled toggles.
 
    Resize updates Width/Height and Rotation through the same parameters as the
    Inspector, preserving existing keys and saved settings. **Crop** drags one

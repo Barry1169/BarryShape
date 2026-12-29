@@ -283,9 +283,9 @@ const std::vector<ParamDef> &paramDefinitions()
         defBool(pname::kBgTransparent, "Transparent background", 0),
 
         // ---- Viewer controls ---------------------------------------------
-        // Everything about the on-screen controller: the three mode toggles
-        // are also the buttons on the little bar in the viewer, and the
-        // sliders below adjust that bar itself. See Overlay.cpp.
+        // Viewer toggles and appearance settings. The toolbar is viewer-fixed;
+        // the legacy position value is retained for saved-project compatibility
+        // but no longer moves it. See Overlay.cpp.
         defGroup (pname::kViewerGroup, "Viewer controls", 0),
         defBool  (pname::kResizeMode, "Resize mode", 1, pname::kViewerGroup),
         defBool  (pname::kCropMode, "Crop mode", 0, pname::kViewerGroup),
@@ -299,7 +299,7 @@ const std::vector<ParamDef> &paramDefinitions()
         defBool  (pname::kShowHandles, "Show viewer handles", 1, pname::kViewerGroup),
         defBool  (pname::kControllerLabels, "Show button names", 1, pname::kViewerGroup),
         defDouble(pname::kControllerSize, "Controller size (%)", 100.0, 50.0, 200.0, 50.0, 150.0, pname::kViewerGroup),
-        defChoice(pname::kControllerPos, "Controller position", { "Bottom left", "Below shape", "Above shape" }, 0, false, pname::kViewerGroup),
+        defChoice(pname::kControllerPos, "Controller position (legacy)", { "Bottom left", "Below shape", "Above shape" }, 0, false, pname::kViewerGroup),
         defDouble(pname::kControllerOpacity, "Controller opacity (%)", 90.0, 20.0, 100.0, 20.0, 100.0, pname::kViewerGroup),
 
         // ---- Hidden: the overlay / shape data manages these -------------
