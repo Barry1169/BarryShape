@@ -15,6 +15,7 @@ OfxHost               *gHost       = nullptr;
 OfxImageEffectSuiteV1 *gEffectHost = nullptr;
 OfxPropertySuiteV1    *gPropHost   = nullptr;
 OfxParameterSuiteV1   *gParamHost  = nullptr;
+OfxInteractSuiteV1    *gInteractHost = nullptr;
 OfxDrawSuiteV1        *gDrawHost   = nullptr;
 
 #if OFX_DEBUG_LOG

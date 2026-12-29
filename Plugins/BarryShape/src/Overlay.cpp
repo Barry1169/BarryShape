@@ -205,9 +205,26 @@ private:
 const void *overlayInstance(OfxPropertySetHandle inArgs, const void *handle)
 {
     void *inst = nullptr;
-    if (gPropHost && inArgs)
+
+    // In an OverlayInteractV2 callback, handle is an OfxInteractHandle, not
+    // an OfxImageEffectHandle. Resolve, like the OpenFX DrawSuite example,
+    // exposes the owning effect through the interact's property set. Falling
+    // back to handle here makes different actions use different state keys,
+    // which can strand a drag and hide the toolbar after a click.
+    if (gPropHost && gInteractHost && handle) {
+        OfxPropertySetHandle interactProps = nullptr;
+        if (gInteractHost->interactGetPropertySet((OfxInteractHandle) handle, &interactProps) == kOfxStatOK &&
+            interactProps) {
+            gPropHost->propGetPointer(interactProps, kOfxPropEffectInstance, 0, &inst);
+        }
+    }
+    if (!inst && gPropHost && inArgs)
         gPropHost->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &inst);
-    return inst ? inst : handle;
+
+    // Never return the interact handle as an effect instance. If a host does
+    // not provide either property, the action must be ignored rather than
+    // accidentally reading another effect's overlay state.
+    return inst;
 }
 
 } // namespace
@@ -720,15 +737,15 @@ static std::vector<OfxPointD> trackOutlineDisplay()
 }
 
 // Refresh gPoints, gSlots and the transform values from this effect instance's parameters.
-static bool loadPolygonParam(OfxPropertySetHandle inArgs)
+static bool loadPolygonParam(OfxPropertySetHandle inArgs, const void *inst)
 {
-    void *inst = nullptr;
-    gPropHost->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &inst);
     if (!inst)
         return false;
 
     OfxParamSetHandle paramSet = nullptr;
     gEffectHost->getParamSet((OfxImageEffectHandle) inst, &paramSet);
+    if (!paramSet)
+        return false;
 
     ensureDefaultShape((OfxImageEffectHandle) inst, inArgs);   // a new effect starts as a Triangle
 
@@ -843,18 +860,30 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         char actionLine[256];
         snprintf(actionLine, sizeof(actionLine), "overlayV2: %s", action);
         logLine(actionLine);
-        overlayClearInstance(handle ? handle : overlayInstance(inArgs, nullptr));
+
+        // These callbacks belong to an interact, not to the effect itself.
+        // Keep the effect's state alive (the effect destroy action clears it),
+        // but cancel a drag if its viewer disappears halfway through a gesture.
+        const void *effectInst = overlayInstance(inArgs, handle);
+        if (effectInst) {
+            OverlayStateGuard stateGuard(effectInst);
+            cancelDrag(gState);
+        }
+        return kOfxStatOK;
     }
 
-    if (strcmp(action, kOfxActionDescribe) == 0)        return kOfxStatOK;
-    if (strcmp(action, kOfxActionCreateInstance) == 0)  return kOfxStatOK;
-    if (strcmp(action, kOfxActionDestroyInstance) == 0) return kOfxStatOK;
+    if (strcmp(action, kOfxActionDescribe) == 0)
+        return kOfxStatOK;
 
     // Every action below reads parameters through the suites.
     if (!gPropHost || !gEffectHost || !gParamHost)
         return kOfxStatReplyDefault;
 
     const void *inst = overlayInstance(inArgs, handle);
+    if (!inst) {
+        logLine("overlay: could not resolve the effect instance");
+        return kOfxStatReplyDefault;
+    }
     OverlayStateGuard stateGuard(inst);
 
     // Resolve's focus follows the node under the pointer. Keep the overlay
@@ -882,10 +911,9 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         if (!gSelectedInstance && inst) gSelectedInstance = inst;
         const bool canvasSelected = gSelectedInstance == inst;
 
-        static bool drawNoInst = false;
-        if (!loadPolygonParam(inArgs) && !drawNoInst) {
-            logLine("draw: no effect instance in inArgs");
-            drawNoInst = true;
+        if (!loadPolygonParam(inArgs, inst)) {
+            logLine("draw: could not load effect parameters");
+            return kOfxStatReplyDefault;
         }
 
         // Shape keyframes in use: show the animated outline only. Picking Custom in the Shape dropdown
@@ -906,8 +934,8 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
                 gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, mo.data(), (int) mo.size());
             }
             // The blended outline is view-only, but its viewer mode buttons
-            // remain available just like they are in the Inspector.
-            if (canvasSelected && !mo.empty()) {
+            // remain available even while the outline is empty or animating.
+            if (canvasSelected) {
                 double ps[2] = { 1.0, 1.0 };
                 gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &ps[0]);
                 gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &ps[1]);
@@ -1077,10 +1105,10 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
                                 gDragIndex == (int) i);
         }
 
-        // Colourful on-screen control panel for the selected effect. It stays
-        // visible with guides off so the controls can be turned back on, but
-        // gets out of the way while the shape is being transformed.
-        if (canvasSelected && gDragMode == DM_None && gDragIndex < 0) {
+        // Colourful on-screen control panel for the selected effect. Keep it
+        // visible with guides off and while a drag is in progress: hiding it
+        // on PenDown makes the toolbar appear to vanish during normal clicks.
+        if (canvasSelected) {
             OverlayRect rects[9], panel;
             if (overlayButtonRects(gPoints, pscale[0], pscale[1], rects, &panel))
                 drawOverlayButtons(ctx, rects, &panel);
@@ -1092,7 +1120,8 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
     // ------------------------------------------------------------- PenDown
     if (strcmp(action, kOfxInteractActionPenDown) == 0) {
         cacheViewOrigin(inArgs);
-        loadPolygonParam(inArgs);
+        if (!loadPolygonParam(inArgs, inst))
+            return kOfxStatReplyDefault;
 
         // The clicked instance owns this gesture immediately. In particular,
         // do not swallow the first drag while Resolve is changing focus: that
@@ -1612,9 +1641,13 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
     }
 
     // --------------------------------------------------------------- PenUp
-    if (strcmp(action, kOfxInteractActionPenUp) == 0 && (gDragMode != DM_None || gDragIndex >= 0)) {
+    if (strcmp(action, kOfxInteractActionPenUp) == 0) {
+        const bool wasDragging = gDragMode != DM_None || gDragIndex >= 0;
+        // Always clear the local gesture, even if the host delivered PenUp
+        // after a focus change. A stale drag would otherwise hide the UI on
+        // the next Draw indefinitely.
         endDrag();
-        return kOfxStatOK;
+        return wasDragging ? kOfxStatOK : kOfxStatReplyDefault;
     }
     return kOfxStatReplyDefault;
 }

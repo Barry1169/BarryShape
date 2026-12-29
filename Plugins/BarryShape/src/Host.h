@@ -9,6 +9,7 @@ extern OfxHost               *gHost;        // stored in setHost
 extern OfxImageEffectSuiteV1 *gEffectHost;  // fetched in Load
 extern OfxPropertySuiteV1    *gPropHost;
 extern OfxParameterSuiteV1   *gParamHost;
+extern OfxInteractSuiteV1    *gInteractHost; // overlay/interact lifecycle
 extern OfxDrawSuiteV1        *gDrawHost;    // optional suite
 
 // Maximum number of points. One keyframeable parameter pair per point.

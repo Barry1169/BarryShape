@@ -38,6 +38,7 @@ static OfxStatus onLoad(void)
     gEffectHost = (OfxImageEffectSuiteV1 *) gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
     gPropHost   = (OfxPropertySuiteV1 *)    gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1);
     gParamHost  = (OfxParameterSuiteV1 *)   gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
+    gInteractHost = (OfxInteractSuiteV1 *) gHost->fetchSuite(gHost->host, kOfxInteractSuite, 1);
 
     // The draw suite is optional, so it is not part of the checks below.
     gDrawHost = (OfxDrawSuiteV1 *) gHost->fetchSuite(gHost->host, kOfxDrawSuite, 1);

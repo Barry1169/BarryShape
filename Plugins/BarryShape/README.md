@@ -99,7 +99,7 @@ will not appear until you quit and relaunch it.
      layout with short labels, so it does not follow clicks or shape movement.
      Yellow borders and green text indicate enabled toggles; the optional
      Controller position settings can still place it below or above the shape.
-     It gets out of the way during a drag, and selecting another panel does
+     It remains visible and stationary during drags, and selecting another panel does
      not make the shape's selection overlay disappear.
 
    Resize updates Width/Height and Rotation through the same parameters as the
