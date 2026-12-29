@@ -225,6 +225,17 @@ const std::vector<ParamDef> &paramDefinitions()
         defChoice(pname::kShapeKind, "Shape", { "Custom", "Triangle", "Rectangle", "Circle", "Star", "Heart", "Arrow" }, 1),
         defButton(pname::kClearShape, "Clear shape"),
 
+        // ---- Shape geometry --------------------------------------------
+        // These are the original transform parameters, moved only in the
+        // Inspector. Their saved-project identifiers and render maths stay
+        // unchanged. Custom additionally exposes the existing point rows;
+        // Circle/Heart/Star retain their existing Corner radius controls.
+        defGroup (pname::kShapeGeometryGroup, "Shape geometry", 1),
+        defDouble(pname::kShapeWidth, "Width (%)", 100.0, 1.0, 1000.0, 10.0, 300.0, pname::kShapeGeometryGroup),
+        defDouble(pname::kShapeHeight, "Height (%)", 100.0, 1.0, 1000.0, 10.0, 300.0, pname::kShapeGeometryGroup),
+        defDouble(pname::kShapeScale, "Scale (%)", 100.0, 1.0, 1000.0, 10.0, 300.0, pname::kShapeGeometryGroup),
+        defDouble(pname::kShapeRotation, "Rotation (deg)", 0.0, -3600.0, 3600.0, -180.0, 180.0, pname::kShapeGeometryGroup),
+
         // ---- Fill ------------------------------------------------------
         // The Fill folder is hidden until the Fill checkbox is on.
         // Option order never changes: saved projects store the number, not
@@ -259,10 +270,6 @@ const std::vector<ParamDef> &paramDefinitions()
         defDouble(pname::kFeather, "Feather (%)", 0.0, 0.0, 100.0, 0.0, 20.0, pname::kTransformGroup),
         defDouble(pname::kOffsetX, "Offset X (%)", 0.0, -1000.0, 1000.0, -100.0, 100.0, pname::kTransformGroup),
         defDouble(pname::kOffsetY, "Offset Y (%)", 0.0, -1000.0, 1000.0, -100.0, 100.0, pname::kTransformGroup),
-        defDouble(pname::kShapeScale, "Scale (%)", 100.0, 1.0, 1000.0, 10.0, 300.0, pname::kTransformGroup),
-        defDouble(pname::kShapeWidth, "Width (%)", 100.0, 1.0, 1000.0, 10.0, 300.0, pname::kTransformGroup),
-        defDouble(pname::kShapeHeight, "Height (%)", 100.0, 1.0, 1000.0, 10.0, 300.0, pname::kTransformGroup),
-        defDouble(pname::kShapeRotation, "Rotation (deg)", 0.0, -3600.0, 3600.0, -180.0, 180.0, pname::kTransformGroup),
 
         // ---- Points ------------------------------------------------------
         defGroup(pname::kPointsGroup, "Points (advanced)", 0),
@@ -280,7 +287,12 @@ const std::vector<ParamDef> &paramDefinitions()
         // are also the buttons on the little bar in the viewer, and the
         // sliders below adjust that bar itself. See Overlay.cpp.
         defGroup (pname::kViewerGroup, "Viewer controls", 0),
-        defBool  (pname::kEdgeEditMode, "Edge edit mode", 0, pname::kViewerGroup),
+        defBool  (pname::kResizeMode, "Resize mode", 1, pname::kViewerGroup),
+        defBool  (pname::kCropMode, "Crop mode", 0, pname::kViewerGroup),
+        defBool  (pname::kAddPointMode, "Add-point mode", 1, pname::kViewerGroup),
+        // Kept for old projects: a saved Edge edit mode still enables the
+        // same independent-edge behaviour as Crop mode.
+        defBool  (pname::kEdgeEditMode, "Edge edit mode (legacy)", 0, pname::kViewerGroup, true),
         defBool  (pname::kLockProportions, "Lock proportions while resizing", 0, pname::kViewerGroup),
         defBool  (pname::kShowHandles, "Show viewer handles", 1, pname::kViewerGroup),
         defBool  (pname::kControllerLabels, "Show button names", 1, pname::kViewerGroup),

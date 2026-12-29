@@ -14,8 +14,9 @@ This folder (`Plugins/BarryShape/`) is one plugin inside the
 
 You need:
 
-- **CMake** 3.15+
-- A C++ compiler — on Windows, **Visual Studio 2022** with
+- **CMake 4.2+** for the Visual Studio 18 2026 generator (older CMake
+  versions cannot generate that project)
+- A C++ compiler — on Windows, **Visual Studio 2026** with
   "Desktop development with C++" (x64)
 - The shared **OpenFX SDK**. In the workspace it lives in
   `<workspace>/OpenFX/SDK/` (see `<workspace>/OpenFX/README.md`), or point
@@ -23,13 +24,19 @@ You need:
   the `OFX_SDK_DIR` environment variable. A legacy `openfx` folder next to
   the workspace/plugin folder is also still found automatically.
 
-Workspace build (from the workspace root, builds BarryShape):
+Windows VS2026 build (from the workspace root):
 
 ```
-cmake -S . -B build -A x64        # Windows/MSVC; drop -A x64 elsewhere
+set OFX_SDK_DIR=C:\openfx
+set BARRY_CMAKE_GENERATOR=Visual Studio 18 2026
+cmake -S Plugins/BarryShape -B build -G "%BARRY_CMAKE_GENERATOR%" -A x64 -DOFX_SDK_DIR="%OFX_SDK_DIR%"
 cmake --build build --config Release
-ctest --test-dir build            # standalone maths tests (no Resolve needed)
+ctest --test-dir build -C Release --output-on-failure
 ```
+
+`build-install.bat` in this folder uses those settings by default, runs the
+standalone tests, stages the bundle, and installs it. Set
+`BARRY_CMAKE_GENERATOR` to override the generator for another toolchain.
 
 Standalone build (only this plugin, from anywhere):
 
@@ -77,11 +84,17 @@ will not appear until you quit and relaunch it.
 
 1. In Resolve's **Effects** library open **OFX > BarryOFXPlugin** and drag
    **BarryShape** onto a clip (or use it as a node effect in Fusion).
-2. A green triangle appears. Pick another preset in the **Shape** dropdown,
-   or switch it to **Custom** and click in the viewer to add points
-   (click a point and drag to move it; Alt-click a point to delete it —
-   Windows; in Resolve, edit the raw points under **Points (advanced)**).
-3. Adjust Fill/Stroke/Corner radius/Transform in the Inspector.
+2. A green triangle appears. Pick another preset in the **Shape** dropdown.
+   **Shape geometry** contains the existing Width, Height, Scale, and Rotation
+   parameters for every preset; Circle/Heart/Star retain their Corner radius
+   controls, and **Custom** also exposes the existing point controls.
+3. Use the viewer toolbar's **Resize**, **Crop**, and **Add Point** toggles.
+   Resize updates Width/Height, and the rotation handle updates Rotation,
+   through the same parameters as the Inspector. Crop drags one edge independently; for a rectangle, the
+   top edge moves without moving the bottom edge. Add Point enables clicking
+   an edge or empty canvas to insert a point. Point dragging and Alt-delete
+   remain available (Windows).
+4. Adjust Fill/Stroke/Corner radius/Transform in the Inspector.
    Keyframe the Shape dropdown (Auto Key on) to morph between presets.
 
 ## Troubleshooting

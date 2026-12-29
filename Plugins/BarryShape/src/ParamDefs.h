@@ -73,14 +73,18 @@ constexpr const char *kRadiiGroup = "radiiGroup";
 constexpr const char *kCornerBase = "cornerBase";
 constexpr const char *kCopyRadius = "copyRadius";
 
+// Shape geometry. Width/Height keep their original saved-project names;
+// the group only changes where they appear in the Inspector.
+constexpr const char *kShapeGeometryGroup = "shapeGeometryGroup";
+constexpr const char *kShapeWidth = "shapeWidth";
+constexpr const char *kShapeHeight = "shapeHeight";
+
 // Transform
 constexpr const char *kTransformGroup = "transformGroup";
 constexpr const char *kFeather = "feather";
 constexpr const char *kOffsetX = "offsetX";
 constexpr const char *kOffsetY = "offsetY";
 constexpr const char *kShapeScale = "shapeScale";
-constexpr const char *kShapeWidth = "shapeWidth";
-constexpr const char *kShapeHeight = "shapeHeight";
 constexpr const char *kShapeRotation = "shapeRotation";
 
 // Points (advanced): the per-point parameters are named "pt0".."pt15"
@@ -95,6 +99,14 @@ constexpr const char *kMorphFlip = "morphFlip";
 
 // Viewer controls (on-screen controller panel + overlay toggles)
 constexpr const char *kViewerGroup = "viewerGroup";
+// The three canvas modes are stored as booleans so existing projects keep
+// their values. Resize and the legacy click-to-add behavior default on;
+// Crop is opt-in and can be combined with either other toggle.
+constexpr const char *kResizeMode = "resizeMode";
+constexpr const char *kCropMode = "cropMode";
+constexpr const char *kAddPointMode = "addPointMode";
+// Legacy Edge edit mode remains readable for old projects. New UI uses
+// Crop mode; the old parameter is hidden at runtime, not deleted.
 constexpr const char *kEdgeEditMode = "edgeEditMode";
 constexpr const char *kLockProportions = "lockProportions";
 constexpr const char *kShowHandles = "showHandles";

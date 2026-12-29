@@ -106,6 +106,8 @@ static OfxStatus onInstanceChanged(OfxImageEffectHandle effect, OfxPropertySetHa
 
     OfxParamSetHandle ps = nullptr;
     gEffectHost->getParamSet(effect, &ps);
+    double changeTime = 0.0;
+    gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &changeTime);
 
     // Shape dropdown: 0 = Custom (do nothing), 1..6 = Triangle, Rectangle, Circle, Star, Heart, Arrow.
     // A preset is loaded only when the dropdown really moves to a DIFFERENT shape than the last one loaded.
@@ -126,17 +128,15 @@ static OfxStatus onInstanceChanged(OfxImageEffectHandle effect, OfxPropertySetHa
         if (kind == 0) {
             if (done != 0 && dh)
                 gParamHost->paramSetValue(dh, 0);
-            return kOfxStatOK;
-        }
-        if (keys < 2 && kind >= 1 && kind <= kTemplateCount && kind != done) {
+        } else if (keys < 2 && kind >= 1 && kind <= kTemplateCount && kind != done) {
             applyShapeTemplate(effect, inArgs, kind - 1);
-            // The outline changed: re-arrange the radius sliders right away.
-            std::vector<OfxPointD> vpts;
-            std::vector<int> vslots;
-            readSlotPoints(ps, 0.0, vpts, &vslots);
-            gVisSig.clear();
-            applyVisibility(ps, vslots);
         }
+        // ShapeKind also controls the geometry/points Inspector rules, including
+        // when a keyframed dropdown changes without loading a preset.
+        std::vector<OfxPointD> vpts;
+        std::vector<int> vslots;
+        readSlotPoints(ps, changeTime, vpts, &vslots);
+        applyVisibility(ps, vslots, changeTime);
         return kOfxStatOK;
     }
 
@@ -167,9 +167,8 @@ static OfxStatus onInstanceChanged(OfxImageEffectHandle effect, OfxPropertySetHa
         }
         std::vector<OfxPointD> vpts;
         std::vector<int> vslots;
-        readSlotPoints(ps, 0.0, vpts, &vslots);
-        gVisSig.clear();
-        applyVisibility(ps, vslots);
+        readSlotPoints(ps, changeTime, vpts, &vslots);
+        applyVisibility(ps, vslots, changeTime);
         return kOfxStatOK;
     }
 
@@ -182,7 +181,7 @@ static OfxStatus onInstanceChanged(OfxImageEffectHandle effect, OfxPropertySetHa
     // Push buttons: Layer 2 classifies the name, this wiring layer acts on it.
     // The old hidden preset buttons still work if an old project triggers them.
     switch (classifyButton(changed)) {
-    case ButtonAction::ClearShape:     writeOrderOnly(effect, ""); return kOfxStatOK;
+    case ButtonAction::ClearShape:     writeOrderOnly(effect, "", inArgs); return kOfxStatOK;
     case ButtonAction::CopyRadius:     copyRadiusToAll(effect, inArgs); return kOfxStatOK;
     case ButtonAction::ShapeTriangle:  applyShapeTemplate(effect, inArgs, 0); return kOfxStatOK;
     case ButtonAction::ShapeRectangle: applyShapeTemplate(effect, inArgs, 1); return kOfxStatOK;
@@ -218,11 +217,13 @@ static OfxStatus pluginMain(const char *action, const void *handle,
         if (strcmp(action, kOfxImageEffectActionDescribeInContext) == 0)
             return describeInContext(effect, inArgs);
         if (strcmp(action, kOfxActionCreateInstance) == 0) {
-            gVisSig.clear();   // a new instance: the Inspector must be arranged again
+            overlayClearInstance(effect);
             return kOfxStatOK;
         }
-        if (strcmp(action, kOfxActionDestroyInstance) == 0)
+        if (strcmp(action, kOfxActionDestroyInstance) == 0) {
+            overlayClearInstance(effect);
             return kOfxStatOK;
+        }
         if (strcmp(action, kOfxImageEffectActionRender) == 0)
             return render(effect, inArgs);
         if (strcmp(action, kOfxActionInstanceChanged) == 0)

@@ -13,6 +13,15 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# The standalone Windows installer uses this for the VS2026 generator. Keep
+# the option opt-in so existing non-VS2026 builds are not unnecessarily broken.
+option(BARRY_REQUIRE_CMAKE_4_2 "Require CMake 4.2+ for Visual Studio 18 2026" OFF)
+if(BARRY_REQUIRE_CMAKE_4_2 AND CMAKE_VERSION VERSION_LESS 4.2)
+  message(FATAL_ERROR
+    "BarryShape's Visual Studio 18 2026 generator requires CMake 4.2 or newer.\n"
+    "Install CMake 4.2+ and rerun build-install.bat.")
+endif()
+
 # ---------------------------------------------------------------------------
 # Standalone maths tests (no OpenFX SDK needed). Run with: ctest --test-dir build
 # Target/test names are prefixed with the plugin name: CMake target names

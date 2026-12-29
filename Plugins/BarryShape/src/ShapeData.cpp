@@ -157,17 +157,26 @@ void readCornerMultipliers(OfxParamSetHandle paramSet, double time,
     }
 }
 
-void setShapeKindCustom(OfxParamSetHandle paramSet)
+static void setShapeKindCustomImpl(OfxParamSetHandle paramSet, double time, bool atTime)
 {
     OfxParamHandle h = nullptr;
     if (gParamHost->paramGetHandle(paramSet, pname::kShapeKind, &h, nullptr) != kOfxStatOK || !h)
         return;
     int v = 0;
-    gParamHost->paramGetValue(h, &v);
-    if (v != 0)
-        gParamHost->paramSetValue(h, 0);
+    if (atTime)
+        gParamHost->paramGetValueAtTime(h, time, &v);
+    else
+        gParamHost->paramGetValue(h, &v);
+    if (v != 0) {
+        unsigned int keys = 0;
+        if (atTime && gParamHost->paramGetNumKeys(h, &keys) == kOfxStatOK && keys > 0)
+            gParamHost->paramSetValueAtTime(h, time, 0);
+        else
+            gParamHost->paramSetValue(h, 0);
+    }
 
     // Forget which preset was applied last, so picking the same preset again works.
+    // shapeDone is bookkeeping, not a user-facing keyframed value.
     OfxParamHandle dh = nullptr;
     if (gParamHost->paramGetHandle(paramSet, pname::kShapeDone, &dh, nullptr) == kOfxStatOK && dh) {
         int d = 0;
@@ -175,6 +184,16 @@ void setShapeKindCustom(OfxParamSetHandle paramSet)
         if (d != 0)
             gParamHost->paramSetValue(dh, 0);
     }
+}
+
+void setShapeKindCustom(OfxParamSetHandle paramSet)
+{
+    setShapeKindCustomImpl(paramSet, 0.0, false);
+}
+
+void setShapeKindCustomAtTime(OfxParamSetHandle paramSet, double time)
+{
+    setShapeKindCustomImpl(paramSet, time, true);
 }
 
 void clearParamKeys(OfxParamHandle ph)
@@ -244,7 +263,7 @@ void writeSlotPoint(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs,
         : gParamHost->paramSetValue(ph, p.x / ext[0], p.y / ext[1]);
     if (newOrder && ordp)
         gParamHost->paramSetValue(ordp, newOrder);
-    setShapeKindCustom(paramSet);   // the user is editing by hand: the dropdown says Custom
+    setShapeKindCustomAtTime(paramSet, t);   // the user is editing by hand: the dropdown says Custom
     gParamHost->paramEditEnd(paramSet);
 
     if (st != kOfxStatOK) {
@@ -254,8 +273,12 @@ void writeSlotPoint(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs,
     }
 }
 
-void writeOrderOnly(OfxImageEffectHandle effect, const char *newOrder)
+void writeOrderOnly(OfxImageEffectHandle effect, const char *newOrder,
+                    OfxPropertySetHandle inArgs)
 {
+    double time = 0.0;
+    if (inArgs)
+        gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &time);
     OfxParamSetHandle paramSet = nullptr;
     OfxParamHandle ordp = nullptr;
     gEffectHost->getParamSet(effect, &paramSet);
@@ -264,7 +287,7 @@ void writeOrderOnly(OfxImageEffectHandle effect, const char *newOrder)
 
     gParamHost->paramEditBegin(paramSet, "Delete point");
     OfxStatus st = gParamHost->paramSetValue(ordp, newOrder);
-    setShapeKindCustom(paramSet);
+    setShapeKindCustomAtTime(paramSet, time);
     gParamHost->paramEditEnd(paramSet);
 
     if (st != kOfxStatOK) {
