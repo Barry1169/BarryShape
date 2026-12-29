@@ -496,12 +496,9 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts, double psx
     return true;
 }
 
-// Toolbar lettering: the AI Background Remover's own tiny 5x7 bitmap font
-// (letter() in its BrushOverlay.cpp), drawn as filled rectangles with the
-// Draw suite - same glyph style and centring math, with a larger scale for
-// readable labels on every host (no reliance on host drawText). The scale
-// shrinks only if a label would not fit its face; Z and + complete the
-// BarryShape button alphabet.
+// Compatibility fallback lettering for hosts without OfxDrawSuiteV1::drawText.
+// Resolve uses the native text renderer above instead. This tiny 5x7 bitmap
+// font is retained only so older hosts still get readable button labels.
 static const unsigned char *toolbarGlyph(char c)
 {
     static const unsigned char blank[7] = { 0, 0, 0, 0, 0, 0, 0 };
@@ -540,9 +537,25 @@ static const unsigned char *toolbarGlyph(char c)
 // the face is 94x34 toolbar pixels with labels on, 34x34 in icon-only mode.
 static void drawButtonText(OfxDrawContextHandle ctx, const char *label, const OverlayRect &r)
 {
-    const double unitX = gBtnUnitX, unitY = gBtnUnitY;
     const int len = (int) std::strlen(label);
-    if (len <= 0 || unitX <= 0.0 || unitY <= 0.0)
+    if (len <= 0)
+        return;
+
+    // Resolve's native text renderer is substantially more readable than a
+    // bitmap font and avoids hundreds of tiny rectangle draw calls per frame.
+    // Use it whenever the host provides it; the bitmap path below is only a
+    // compatibility fallback for older DrawSuite implementations.
+    if (gDrawHost->drawText) {
+        OfxPointD center = { (r.x0 + r.x1) * 0.5, (r.y0 + r.y1) * 0.5 };
+        const OfxStatus textStatus = gDrawHost->drawText(
+            ctx, label, &center,
+            kOfxDrawTextAlignmentCenterH | kOfxDrawTextAlignmentCenterV);
+        if (textStatus == kOfxStatOK)
+            return;
+    }
+
+    const double unitX = gBtnUnitX, unitY = gBtnUnitY;
+    if (unitX <= 0.0 || unitY <= 0.0)
         return;
     const double faceWpx = (r.x1 - r.x0) / unitX;
     const double faceHpx = (r.y1 - r.y0) / unitY;
