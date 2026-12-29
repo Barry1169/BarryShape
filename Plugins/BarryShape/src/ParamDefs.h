@@ -99,9 +99,9 @@ constexpr const char *kMorphFlip = "morphFlip";
 
 // Viewer controls (on-screen controller panel + overlay toggles)
 constexpr const char *kViewerGroup = "viewerGroup";
-// The three canvas modes are stored as booleans so existing projects keep
-// their values. Resize and the legacy click-to-add behavior default on;
-// Crop is opt-in and can be combined with either other toggle.
+// The canvas modes are stored as booleans so existing projects keep their
+// values. Resize defaults on; Add Point is opt-in so normal transform drags
+// do not accidentally edit the polygon. Crop can be combined with either.
 constexpr const char *kResizeMode = "resizeMode";
 constexpr const char *kCropMode = "cropMode";
 constexpr const char *kAddPointMode = "addPointMode";

@@ -289,7 +289,9 @@ const std::vector<ParamDef> &paramDefinitions()
         defGroup (pname::kViewerGroup, "Viewer controls", 0),
         defBool  (pname::kResizeMode, "Resize mode", 1, pname::kViewerGroup),
         defBool  (pname::kCropMode, "Crop mode", 0, pname::kViewerGroup),
-        defBool  (pname::kAddPointMode, "Add-point mode", 1, pname::kViewerGroup),
+        // Transform is the normal canvas mode. Point editing is opt-in so a
+        // ordinary click/drag cannot accidentally change the polygon.
+        defBool  (pname::kAddPointMode, "Add-point mode", 0, pname::kViewerGroup),
         // Kept for old projects: a saved Edge edit mode still enables the
         // same independent-edge behaviour as Crop mode.
         defBool  (pname::kEdgeEditMode, "Edge edit mode (legacy)", 0, pname::kViewerGroup, true),

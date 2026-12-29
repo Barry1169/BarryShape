@@ -80,6 +80,42 @@ struct OffsetPercent {
     double x = 0.0, y = 0.0;
 };
 
+// Rotation around an arbitrary display-space pivot. Render rotates around the
+// frame centre and then applies Offset X/Y, so changing Rotation alone moves a
+// non-centred shape. This compensation keeps the chosen pivot fixed while the
+// rotation changes, which is the behaviour expected from a transform handle.
+struct RotationAnchor {
+    double centerX = 0.0, centerY = 0.0;
+    double oldOffsetX = 0.0, oldOffsetY = 0.0;       // canonical units
+    double pivotX = 0.0, pivotY = 0.0;               // display units
+    double deltaCos = 1.0, deltaSin = 0.0;
+    double frameWidth = 1.0, frameHeight = 1.0;
+    double oldOffsetXPct = 0.0, oldOffsetYPct = 0.0;
+};
+
+static inline OffsetPercent compensatedRotationOffset(const RotationAnchor &a)
+{
+    OffsetPercent out;
+    out.x = a.oldOffsetXPct;
+    out.y = a.oldOffsetYPct;
+    if (a.frameWidth <= 0.0 || a.frameHeight <= 0.0)
+        return out;
+
+    // The old rotation's fixed point is frame centre + old offset. Rotate that
+    // point around the requested pivot, then solve for the new offset.
+    const double oldX = a.centerX + a.oldOffsetX;
+    const double oldY = a.centerY + a.oldOffsetY;
+    const double vx = oldX - a.pivotX;
+    const double vy = oldY - a.pivotY;
+    const double rx = vx * a.deltaCos - vy * a.deltaSin;
+    const double ry = vx * a.deltaSin + vy * a.deltaCos;
+    const double newOffsetX = a.pivotX + rx - a.centerX;
+    const double newOffsetY = a.pivotY + ry - a.centerY;
+    out.x += (newOffsetX - a.oldOffsetX) * 100.0 / a.frameWidth;
+    out.y += (newOffsetY - a.oldOffsetY) * 100.0 / a.frameHeight;
+    return out;
+}
+
 static inline OffsetPercent compensatedResizeOffset(const ResizeAnchor &a)
 {
     OffsetPercent out;

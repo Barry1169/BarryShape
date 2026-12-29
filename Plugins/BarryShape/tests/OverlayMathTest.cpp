@@ -131,6 +131,58 @@ int main()
         check("unchanged resize preserves offsets", near(o.x, 7.0) && near(o.y, -3.0));
     }
 
+    // Figma-style rotation keeps the chosen display pivot fixed. Render
+    // rotates about the frame centre and applies offset afterwards, so the
+    // offset must compensate when the pivot is not that frame centre.
+    {
+        RotationAnchor a;
+        a.centerX = 500.0;
+        a.centerY = 500.0;
+        a.oldOffsetX = 100.0;
+        a.oldOffsetY = 50.0;
+        a.pivotX = 700.0;
+        a.pivotY = 650.0;
+        a.deltaCos = 0.0;
+        a.deltaSin = 1.0;             // +90 degrees
+        a.frameWidth = 1000.0;
+        a.frameHeight = 500.0;
+        a.oldOffsetXPct = 10.0;
+        a.oldOffsetYPct = 10.0;
+        const OffsetPercent o = compensatedRotationOffset(a);
+        check("rotation compensates x around pivot", near(o.x, 30.0));
+        check("rotation compensates y around pivot", near(o.y, 10.0));
+    }
+    {
+        RotationAnchor a;
+        a.centerX = 500.0;
+        a.centerY = 500.0;
+        a.oldOffsetX = 100.0;
+        a.oldOffsetY = 50.0;
+        a.pivotX = 600.0;             // already the old rotation pivot
+        a.pivotY = 550.0;
+        a.deltaCos = 0.0;
+        a.deltaSin = 1.0;
+        a.frameWidth = 1000.0;
+        a.frameHeight = 500.0;
+        a.oldOffsetXPct = 10.0;
+        a.oldOffsetYPct = 10.0;
+        const OffsetPercent o = compensatedRotationOffset(a);
+        check("rotation about existing pivot keeps x offset", near(o.x, 10.0));
+        check("rotation about existing pivot keeps y offset", near(o.y, 10.0));
+    }
+    {
+        RotationAnchor a;
+        a.oldOffsetX = 12.0;
+        a.oldOffsetY = -8.0;
+        a.pivotX = 40.0;
+        a.pivotY = 90.0;
+        a.oldOffsetXPct = 3.0;
+        a.oldOffsetYPct = -2.0;
+        const OffsetPercent o = compensatedRotationOffset(a);
+        check("zero rotation delta preserves x offset", near(o.x, 3.0));
+        check("zero rotation delta preserves y offset", near(o.y, -2.0));
+    }
+
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

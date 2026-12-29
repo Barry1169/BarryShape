@@ -88,12 +88,26 @@ will not appear until you quit and relaunch it.
    **Shape geometry** contains the existing Width, Height, Scale, and Rotation
    parameters for every preset; Circle/Heart/Star retain their Corner radius
    controls, and **Custom** also exposes the existing point controls.
-3. Use the viewer toolbar's **Resize**, **Crop**, and **Add Point** toggles.
-   Resize updates Width/Height, and the rotation handle updates Rotation,
-   through the same parameters as the Inspector. Crop drags one edge independently; for a rectangle, the
-   top edge moves without moving the bottom edge. Add Point enables clicking
-   an edge or empty canvas to insert a point. Point dragging and Alt-delete
-   remain available (Windows).
+3. Use the viewer's **Figma-style transform controls**:
+   - Click a shape to select it; drag inside it (or its center handle) to move it.
+     Hold **Shift** to constrain movement to the dominant screen axis.
+   - Drag a corner or side handle to resize. **Shift** or **Lock proportions**
+     keeps a corner resize proportional.
+   - Drag the rotation handle to rotate around the shape's bounding-box center.
+     Hold **Shift** to snap to 15-degree increments.
+   - The toolbar gets out of the way during a drag, and selecting another
+     panel does not make the shape's selection overlay disappear.
+
+   Resize updates Width/Height and Rotation through the same parameters as the
+   Inspector, preserving existing keys and saved settings. **Crop** drags one
+   edge independently; for a rectangle, the top edge moves without moving the
+   bottom edge. **Add Point** is off by default for new effects and enables the
+   advanced vertex tools plus edge insertion. Turn **Resize** off or enable
+   **Add Point** when you want to drag individual vertices. Alt-delete remains
+   available on Windows. For the legacy append-a-point action, use
+   **Shift+click empty canvas** while Add Point is enabled; a plain empty-canvas
+   click no longer changes the polygon. Existing projects keep their saved mode
+   values.
 4. Adjust Fill/Stroke/Corner radius/Transform in the Inspector.
    Keyframe the Shape dropdown (Auto Key on) to morph between presets.
 
