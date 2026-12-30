@@ -497,11 +497,10 @@ public:
             return false;
         candidate.reportedScaleX = reportedX;
         candidate.reportedScaleY = reportedY;
-        // A current but unrelated/identity GL context must not be mistaken for
-        // Resolve's viewer. Normal hosts agree with PixelScale; a uniform
-        // HiDPI density factor is also accepted.
-        if (!viewerProjectionConsistentWithReportedScale(candidate, reportedX, reportedY))
-            return false;
+        // For the V1 OpenGL interact, the host guarantees that these matrices
+        // belong to the viewer. Use them directly, as BarryBgRemover does;
+        // PixelScale is only a fallback/cache-freshness hint, not a reason to
+        // reject a valid viewer projection.
         out = candidate;
         return true;
     }
@@ -651,6 +650,13 @@ static bool overlayDrawText(OfxDrawContextHandle ctx, const char *text,
 // PixelScale is unchanged; a zoom without a new projection invalidates it.
 static void updateViewerProjection(double psx, double psy)
 {
+    // Only the V1 OpenGL interact guarantees a current viewer GL context.
+    // Do not mistake an unrelated context during a V2 DrawSuite call for the
+    // Resolve viewer.
+    if (!overlayUseOpenGL()) {
+        gViewerProjection.valid = false;
+        return;
+    }
     ViewerProjection candidate;
     const bool haveContext = overlayGL().hasContext();
     if (haveContext && overlayGL().readProjection(candidate, psx, psy)) {
@@ -732,14 +738,14 @@ static bool overlayButtonRects(double psx, double psy,
         uiLog("ui: toolbar y scale fallback=%.6f", psy);
     }
 
-    const bool useProjection = gViewerProjection.valid &&
-        viewerProjectionMatchesReportedScale(gViewerProjection, psx, psy) &&
-        viewerProjectionConsistentWithReportedScale(gViewerProjection, psx, psy);
-    // PixelScale is canonical units per logical screen pixel. GL viewport
-    // pixels may include a uniform HiDPI density factor, so use PixelScale for
-    // control size/margins and the validated GL projection for the origin.
-    const double marginX = barry_toolbar::kMargin * psx;
-    const double marginY = barry_toolbar::kMargin * psy;
+    const bool useProjection = gViewerProjection.valid;
+    // BarryBgRemover uses the scale derived from the actual GL matrices. This
+    // keeps the toolbar at the same viewport size even when Resolve's reported
+    // PixelScale differs from the GL projection.
+    const double layoutPsx = useProjection ? gViewerProjection.pixelScaleX : psx;
+    const double layoutPsy = useProjection ? gViewerProjection.pixelScaleY : psy;
+    const double marginX = barry_toolbar::kMargin * layoutPsx;
+    const double marginY = barry_toolbar::kMargin * layoutPsy;
 
     double x = marginX;
     double y = marginY;
@@ -749,10 +755,10 @@ static bool overlayButtonRects(double psx, double psy,
     }
 
     barry_toolbar::Layout layout;
-    if (!barry_toolbar::makeLayout(x, y, psx, psy, gControllerSize,
+    if (!barry_toolbar::makeLayout(x, y, layoutPsx, layoutPsy, gControllerSize,
                                    gControllerLabels, layout)) {
         uiLog("ui: toolbar layout failed panel=(%.3f,%.3f) scale=(%.6f,%.6f) size=%.1f",
-              x, y, psx, psy, gControllerSize);
+              x, y, layoutPsx, layoutPsy, gControllerSize);
         return false;
     }
     gToolbarLayout = layout;
@@ -855,7 +861,16 @@ static void drawOverlayButtons(OfxDrawContextHandle ctx,
                                const OverlayRect r[kToolbarButtonCount],
                                const OverlayRect *panel)
 {
-    (void) panel; // no enclosing panel is drawn
+    // BarryBgRemover has a dark, opaque background behind its controls. Draw
+    // an enclosing panel as well as the individual faces so the toolbar stays
+    // readable over bright footage and across the gaps between buttons.
+    if (panel) {
+        OfxRGBAColourF panelFace = { 0.025f, 0.030f, 0.040f, 1.0f };
+        OfxPointD panelCorners[2] = { { panel->x0, panel->y0 },
+                                      { panel->x1, panel->y1 } };
+        overlaySetColour(ctx, &panelFace);
+        overlayDraw(ctx, kOfxDrawPrimitiveRectangle, panelCorners, 2);
+    }
     const bool on[kToolbarButtonCount] = {
         gResizeMode, gCropMode, gAddPointMode, gEdgeEditMode, gShowHandles
     };
@@ -864,7 +879,7 @@ static void drawOverlayButtons(OfxDrawContextHandle ctx,
     OfxRGBAColourF green  = { 0.35f, 1.00f, 0.45f, op };
     OfxRGBAColourF yellow = { 1.00f, 0.80f, 0.10f, op };
     OfxRGBAColourF border = { 0.65f, 0.70f, 0.75f, op };
-    OfxRGBAColourF face   = { 0.045f, 0.055f, 0.07f, op };
+    OfxRGBAColourF face   = { 0.045f, 0.055f, 0.07f, 1.0f };
 
     for (int i = 0; i < kToolbarButtonCount; ++i) {
         const bool isOn = on[i];
@@ -1098,7 +1113,8 @@ static OfxStatus overlayMainImpl(const char *action, const void *handle,
     if (strcmp(action, kOfxActionCreateInstance) == 0 ||
         strcmp(action, kOfxActionDestroyInstance) == 0) {
         char actionLine[256];
-        snprintf(actionLine, sizeof(actionLine), "overlayV2: %s", action);
+        snprintf(actionLine, sizeof(actionLine), "%s: %s",
+                 useOpenGL ? "overlayV1" : "overlayV2", action);
         logLine(actionLine);
         uiLog("ui: lifecycle action=%s", action);
 
@@ -1189,7 +1205,8 @@ static OfxStatus overlayMainImpl(const char *action, const void *handle,
         }
         static unsigned long uiDrawSequence = 0;
         if (!canvasSelected || (uiDrawSequence++ % 30 == 0))
-            uiLog("ui: draw instance=%p selected=%p canvas=%d ctx=%p points=%zu track=%d layoutValid=%d toolbar=%s",
+            uiLog("ui: draw backend=%s instance=%p selected=%p canvas=%d ctx=%p points=%zu track=%d layoutValid=%d toolbar=%s",
+                  overlayUseOpenGL() ? "opengl" : "drawSuite",
                   inst, gSelectedInstance, canvasSelected, ctx, gPoints.size(), gTrackActive, gToolbarLayoutValid,
                   canvasSelected ? "requested" : "suppressed-selection");
 
@@ -1429,25 +1446,13 @@ static OfxStatus overlayMainImpl(const char *action, const void *handle,
         // Draw caches the shared layout; PenDown reuses that exact geometry.
         // All five buttons toggle Inspector parameters without starting a drag.
         {
-            // Hit-test the exact rectangles from the last Draw. Rebuilding a
-            // layout from a PenDown property can disagree after a zoom/pan or
-            // an Inspector change, and PenDown is not allowed to issue GL calls.
+            // Like BarryBgRemover, reuse the cached geometry from the last
+            // Draw. PenDown must not rebuild or rescale a toolbar that the
+            // user just saw, and it is not allowed to issue GL calls.
             OverlayRect panel = {};
-            const bool projectionCurrent = !gViewerProjection.valid ||
-                (viewerProjectionMatchesReportedScale(gViewerProjection, scale[0], scale[1]) &&
-                 viewerProjectionConsistentWithReportedScale(gViewerProjection, scale[0], scale[1]));
-            const bool haveLayout = gToolbarLayoutValid &&
-                barry_toolbar::layoutMatchesScale(gToolbarLayout, scale[0], scale[1]) &&
-                projectionCurrent;
-            if (haveLayout) {
+            const bool haveLayout = gToolbarLayoutValid;
+            if (haveLayout)
                 panel = gToolbarLayout.panel;
-            } else if (gToolbarLayoutValid) {
-                // Do not leave a stale invisible hit area behind after a view
-                // change that has not produced a new Draw yet.
-                gToolbarLayoutValid = false;
-                if (!projectionCurrent)
-                    gViewerProjection.valid = false;
-            }
             const int button = haveLayout
                 ? barry_toolbar::buttonAt(gToolbarLayout, rawPen.x, rawPen.y) : -1;
             uiLog("ui: toolbar hit test layout=%d button=%d pen=(%.3f,%.3f) panel=(%.2f,%.2f)-(%.2f,%.2f) projection=%d",

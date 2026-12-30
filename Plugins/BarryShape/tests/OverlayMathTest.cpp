@@ -265,6 +265,29 @@ int main()
               !viewerProjectionFromGl(nullptr, projection, viewport, invalid));
     }
 
+    // Regression values from BarryBgRemover's viewport-toolbar test. The
+    // toolbar origin is eight viewport pixels inside the bottom-left corner.
+    {
+        double model[16] = { 1, 0, 0, 0, 0, 1, 0, 0,
+                             0, 0, 1, 0, 0, 0, 0, 1 };
+        double projection[16] = { 0.005, 0, 0, 0,
+                                  0, 2.0 / 300.0, 0, 0,
+                                  0, 0, 1, 0,
+                                  0, -5.0 / 3.0, 0, 1 };
+        const int viewport[4] = { 12, 20, 800, 600 };
+        ViewerProjection p;
+        check("BgRemover reference projection is accepted",
+              viewerProjectionFromGl(model, projection, viewport, p));
+        check("BgRemover reference origin and scale match",
+              near(p.originX, -200.0) && near(p.originY, 100.0) &&
+              near(p.pixelScaleX, 0.5) && near(p.pixelScaleY, 0.5));
+        double x = 0.0, y = 0.0;
+        check("BgRemover toolbar margin maps correctly",
+              viewerProjectionToViewport(p, p.originX + 8.0 * p.pixelScaleX,
+                                         p.originY + 8.0 * p.pixelScaleY, x, y) &&
+              near(x, 20.0) && near(y, 28.0));
+    }
+
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

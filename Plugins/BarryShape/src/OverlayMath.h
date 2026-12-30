@@ -49,8 +49,8 @@ static inline bool viewerProjectionFromGl(const double model[16],
     if (!std::isfinite(q) || std::fabs(q) < eps ||
         std::fabs(matrix[3]) > eps || std::fabs(matrix[7]) > eps ||
         std::fabs(matrix[0]) < eps || std::fabs(matrix[5]) < eps ||
-        std::fabs(matrix[4]) > std::fabs(matrix[0]) * 1e-6 ||
-        std::fabs(matrix[1]) > std::fabs(matrix[5]) * 1e-6)
+        std::fabs(matrix[4]) > std::fabs(matrix[0]) * 1e-3 ||
+        std::fabs(matrix[1]) > std::fabs(matrix[5]) * 1e-3)
         return false;
 
     const double pixelsPerUnitX = viewport[2] * 0.5 * matrix[0] / q;

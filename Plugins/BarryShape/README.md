@@ -100,10 +100,13 @@ will not appear until you quit and relaunch it.
      **LOCK proportions** and **Show button names** remain Inspector options.
      The panel keeps a constant screen size and stable position while the
      viewer zooms or pans; drawing and pointer hit-testing use the same
-     rectangles. Controller size/opacity adjust its appearance, and **Show
-     button names** switches between full names and compact labels. The legacy
-     position value remains readable for saved-project compatibility but is
-     ignored; the toolbar is always viewer-fixed.
+     rectangles. It uses the same V1 OpenGL overlay path as BarryBgRemover and
+     has an opaque dark background. Controller size/opacity adjust its
+     appearance, and **Show button names** switches between full names and
+     compact labels. The legacy position value remains readable for saved-project
+     compatibility but is ignored; the toolbar is always viewer-fixed when a
+     compatible GL viewport is available (otherwise it uses the image-corner
+     fallback).
 
    Resize updates Width/Height and Rotation through the same parameters as the
    Inspector, preserving existing keys and saved settings. The Inspector's

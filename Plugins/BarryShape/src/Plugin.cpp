@@ -90,10 +90,10 @@ static OfxStatus describe(OfxImageEffectHandle effect)
     gPropHost->propSetInt(effectProps, kOfxImageEffectPropSupportsMultiResolution, 0, 1);
     gPropHost->propSetInt(effectProps, kOfxImageEffectPropSupportsTiles, 0, 1);
 
-    // Provide both overlay APIs. DrawSuite hosts use V2; hosts with only the
-    // legacy OpenGL overlay use V1. Both share the same geometry and actions.
+    // Match BarryBgRemover: use the legacy OpenGL interact (V1). Resolve can
+    // choose V2 when both entries are registered, but V2 does not guarantee a
+    // current GL context or the viewer matrices needed for a fixed toolbar.
     gPropHost->propSetPointer(effectProps, kOfxImageEffectPluginPropOverlayInteractV1, 0, (void *) overlayMainV1);
-    gPropHost->propSetPointer(effectProps, kOfxImageEffectPluginPropOverlayInteractV2, 0, (void *) overlayMainV2);
 
     return kOfxStatOK;
 }

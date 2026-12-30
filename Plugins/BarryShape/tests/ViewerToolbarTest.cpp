@@ -56,9 +56,9 @@ static barry_toolbar::Layout layoutFor(const ViewerProjection &projection)
     barry_toolbar::Layout result;
     check("viewport layout is valid",
           barry_toolbar::makeLayout(
-              projection.originX + barry_toolbar::kMargin * projection.reportedScaleX,
-              projection.originY + barry_toolbar::kMargin * projection.reportedScaleY,
-              projection.reportedScaleX, projection.reportedScaleY,
+              projection.originX + barry_toolbar::kMargin * projection.pixelScaleX,
+              projection.originY + barry_toolbar::kMargin * projection.pixelScaleY,
+              projection.pixelScaleX, projection.pixelScaleY,
               100.0, true, result));
     return result;
 }
@@ -152,9 +152,9 @@ int main()
     check("first panel is eight pixels from viewer left", near(panelViewportX, 20.0));
     check("first panel is eight pixels from viewer bottom", near(panelViewportY, 28.0));
     check("first panel has constant screen width",
-          near((firstLayout.panel.x1 - firstLayout.panel.x0) / first.reportedScaleX, 480.0));
+          near((firstLayout.panel.x1 - firstLayout.panel.x0) / first.pixelScaleX, 480.0));
     check("first panel has constant screen height",
-          near((firstLayout.panel.y1 - firstLayout.panel.y0) / first.reportedScaleY, 36.0));
+          near((firstLayout.panel.y1 - firstLayout.panel.y0) / first.pixelScaleY, 36.0));
 
     const ViewerProjection zoomed = projectionFor(-50.0, 75.0, 4.0, 1.5, viewport);
     const Layout zoomedLayout = layoutFor(zoomed);
@@ -165,9 +165,9 @@ int main()
     check("zoom and pan keep panel left edge", near(zoomedViewportX, panelViewportX));
     check("zoom and pan keep panel bottom edge", near(zoomedViewportY, panelViewportY));
     check("zoom keeps panel screen width",
-          near((zoomedLayout.panel.x1 - zoomedLayout.panel.x0) / zoomed.reportedScaleX, 480.0));
+          near((zoomedLayout.panel.x1 - zoomedLayout.panel.x0) / zoomed.pixelScaleX, 480.0));
     check("zoom keeps panel screen height",
-          near((zoomedLayout.panel.y1 - zoomedLayout.panel.y0) / zoomed.reportedScaleY, 36.0));
+          near((zoomedLayout.panel.y1 - zoomedLayout.panel.y0) / zoomed.pixelScaleY, 36.0));
     check("zoom changes canonical cell width",
           !near(zoomedLayout.buttons[1].x0 - zoomedLayout.buttons[0].x0,
                 firstLayout.buttons[1].x0 - firstLayout.buttons[0].x0));
@@ -179,21 +179,22 @@ int main()
     }
     check("zoomed drawing rectangles and hits agree", zoomedHits);
 
-    // A 2x GL viewport still gets an eight-logical-pixel margin and a
-    // 480x36-logical-pixel row; only the physical viewport mapping changes.
+    // BarryBgRemover treats the GL-derived scale as authoritative, even if
+    // Resolve reports a different HiDPI PixelScale. The toolbar therefore keeps
+    // the same GL-viewport size and an eight-viewport-pixel margin.
     const ViewerProjection hidpi = projectionFor(100.0, 200.0, 2.0, 3.0, viewport, 2.0);
     const Layout hidpiLayout = layoutFor(hidpi);
     double hidpiViewportX = 0.0, hidpiViewportY = 0.0;
-    check("HiDPI projection agrees with OFX scale",
-          viewerProjectionConsistentWithReportedScale(hidpi, hidpi.reportedScaleX, hidpi.reportedScaleY));
-    check("HiDPI panel retains logical screen width",
-          near((hidpiLayout.panel.x1 - hidpiLayout.panel.x0) / hidpi.reportedScaleX, 480.0));
-    check("HiDPI panel retains logical screen height",
-          near((hidpiLayout.panel.y1 - hidpiLayout.panel.y0) / hidpi.reportedScaleY, 36.0));
-    check("HiDPI margin maps to sixteen physical pixels",
+    check("GL scale is used instead of reported scale",
+          near(hidpiLayout.unitX, hidpi.pixelScaleX) && near(hidpiLayout.unitY, hidpi.pixelScaleY));
+    check("HiDPI panel retains GL screen width",
+          near((hidpiLayout.panel.x1 - hidpiLayout.panel.x0) / hidpi.pixelScaleX, 480.0));
+    check("HiDPI panel retains GL screen height",
+          near((hidpiLayout.panel.y1 - hidpiLayout.panel.y0) / hidpi.pixelScaleY, 36.0));
+    check("HiDPI margin maps to eight viewport pixels",
           viewerProjectionToViewport(hidpi, hidpiLayout.panel.x0, hidpiLayout.panel.y0,
                                      hidpiViewportX, hidpiViewportY) &&
-          near(hidpiViewportX, 28.0) && near(hidpiViewportY, 36.0));
+          near(hidpiViewportX, 20.0) && near(hidpiViewportY, 28.0));
 
     Layout invalid;
     check("zero x scale is rejected",
