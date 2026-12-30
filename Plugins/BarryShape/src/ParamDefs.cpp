@@ -283,7 +283,7 @@ const std::vector<ParamDef> &paramDefinitions()
         defBool(pname::kBgTransparent, "Transparent background", 0),
 
         // ---- Viewer controls ---------------------------------------------
-        // Viewer editing toggles and appearance settings. The five toolbar
+        // Viewer editing toggles and appearance settings. The nine toolbar
         // buttons write these parameters; the legacy position value remains
         // for saved-project compatibility. See Overlay.cpp.
         defGroup (pname::kViewerGroup, "Viewer controls", 0),
@@ -299,7 +299,7 @@ const std::vector<ParamDef> &paramDefinitions()
         defBool  (pname::kShowHandles, "Show viewer handles", 1, pname::kViewerGroup),
         defBool  (pname::kControllerLabels, "Show button names", 1, pname::kViewerGroup),
         defDouble(pname::kControllerSize, "Controller size (%)", 100.0, 50.0, 200.0, 50.0, 150.0, pname::kViewerGroup),
-        defChoice(pname::kControllerPos, "Controller position", { "Viewer bottom left", "Below shape", "Above shape" }, 0, false, pname::kViewerGroup),
+        defChoice(pname::kControllerPos, "Controller position", { "Image bottom left", "Below shape", "Above shape" }, 0, false, pname::kViewerGroup),
         defDouble(pname::kControllerOpacity, "Controller opacity (%)", 90.0, 20.0, 100.0, 20.0, 100.0, pname::kViewerGroup),
 
         // ---- Hidden: the overlay / shape data manages these -------------

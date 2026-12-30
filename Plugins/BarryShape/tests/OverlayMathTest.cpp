@@ -183,57 +183,6 @@ int main()
         check("zero rotation delta preserves y offset", near(o.y, -2.0));
     }
 
-    // Viewer anchoring starts with an actual top-left window cursor, not the
-    // host's PenViewportPosition. Recover the canonical bottom-left origin.
-    {
-        ViewerAnchor anchor;
-        const int width = 800, height = 600;
-        const double scaleX = 0.5, scaleY = 0.25;
-        const double originX = 40.0, originY = 60.0;
-        const int cursorX = 100, cursorY = 200;
-        const double viewportY = height - 1 - cursorY;
-        const double penX = originX + cursorX * scaleX;
-        const double penY = originY + viewportY * scaleY;
-        check("cursor anchor is valid",
-              viewerAnchorFromCursor(penX, penY, cursorX, cursorY,
-                                     width, height, scaleX, scaleY, anchor));
-        check("cursor anchor origin x", near(anchor.originX, originX));
-        check("cursor anchor origin y", near(anchor.originY, originY));
-        check("cursor anchor retains scale", near(anchor.scaleX, scaleX) && near(anchor.scaleY, scaleY));
-
-        double canonicalX = 0.0, canonicalY = 0.0;
-        check("cursor maps back to canonical pen",
-              viewerAnchorCanonical(anchor, cursorX, cursorY, canonicalX, canonicalY) &&
-              near(canonicalX, penX) && near(canonicalY, penY));
-
-        const int secondX = 120, secondY = 220;
-        const double secondPenX = originX + secondX * scaleX;
-        const double secondPenY = originY + (height - 1 - secondY) * scaleY;
-        ViewerAnchor second;
-        check("ordinary pointer motion keeps origin",
-              viewerAnchorFromCursor(secondPenX, secondPenY, secondX, secondY,
-                                     width, height, scaleX, scaleY, second) &&
-              near(second.originX, anchor.originX) && near(second.originY, anchor.originY));
-
-        ViewerAnchor zoomed;
-        check("zoom anchor is valid", viewerAnchorAtScale(anchor, 1.0, 0.5, zoomed));
-        check("zoom preserves reference point",
-              viewerAnchorCanonical(zoomed, anchor.referenceCursorX, anchor.referenceCursorY,
-                                    canonicalX, canonicalY) &&
-              near(canonicalX, anchor.referencePenX) && near(canonicalY, anchor.referencePenY));
-        check("zoom updates reported scale", near(zoomed.scaleX, 1.0) && near(zoomed.scaleY, 0.5));
-
-        ViewerAnchor invalidAnchor;
-        check("cursor outside viewport is rejected",
-              !viewerAnchorFromCursor(penX, penY, width, cursorY,
-                                      width, height, scaleX, scaleY, invalidAnchor));
-        check("zero pixel scale is rejected",
-              !viewerAnchorFromCursor(penX, penY, cursorX, cursorY,
-                                      width, height, 0.0, scaleY, invalidAnchor));
-        check("invalid zoom scale is rejected",
-              !viewerAnchorAtScale(anchor, NAN, 0.5, invalidAnchor));
-    }
-
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

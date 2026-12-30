@@ -68,14 +68,11 @@ struct OverlayState {
     bool   gLockProp = false;                          // corner drags keep proportions
     bool   gControllerLabels = true;                   // show full toolbar names
     double gControllerSize = 100.0;                    // button bar size, percent
-    int    gControllerPos = 0;                         // 0 viewer, 1 below shape, 2 above shape
+    int    gControllerPos = 0;                         // 0 image, 1 below shape, 2 above shape
     double gControllerOpacity = 90.0;                  // button bar opacity, percent
     double gBtnUnitX = 1.0, gBtnUnitY = 1.0;           // canonical units per toolbar pixel
     barry_toolbar::Layout gToolbarLayout;              // last shared drawing/hit-test layout
     bool   gToolbarLayoutValid = false;                // a Draw or PenDown built a finite layout
-    ViewerAnchor gViewerAnchor;                        // actual Windows cursor/viewer calibration
-    barry_toolbar::Layout gToolbarScreenLayout;        // top-left window-space hit rectangles
-    bool   gToolbarScreenLayoutValid = false;          // screen layout belongs to the last Draw
 
     // What a drag grabbed (set on PenDown, used on PenMotion until PenUp).
     DragMode gDragMode = DM_None;
@@ -147,9 +144,6 @@ static void cancelDrag(OverlayState &state)
 #define gBtnUnitY (gState.gBtnUnitY)
 #define gToolbarLayout (gState.gToolbarLayout)
 #define gToolbarLayoutValid (gState.gToolbarLayoutValid)
-#define gViewerAnchor (gState.gViewerAnchor)
-#define gToolbarScreenLayout (gState.gToolbarScreenLayout)
-#define gToolbarScreenLayoutValid (gState.gToolbarScreenLayoutValid)
 #define gDragMode (gState.gDragMode)
 #define gDragEdge (gState.gDragEdge)
 #define gDragStartShape (gState.gDragStartShape)
@@ -190,151 +184,6 @@ static void uiLog(const char *format, ...)
     va_end(args);
     line[sizeof(line) - 1] = '\0';
     logLine(line);
-}
-
-struct ViewerCursor {
-    int x = 0, y = 0;
-    int width = 0, height = 0;
-};
-
-// Resolve's PenViewportPosition is not a reliable source for this mapping.
-// On Windows, ask the window under the cursor for its actual client-space
-// position instead of trusting the host's viewport property. Stability checks
-// reject samples that do not describe a stationary viewer.
-static bool readViewerCursor(ViewerCursor &cursor)
-{
-#if defined(_WIN32)
-    POINT screen = { 0, 0 };
-    if (!GetCursorPos(&screen))
-        return false;
-    HWND window = WindowFromPoint(screen);
-    if (!window)
-        window = GetForegroundWindow();
-    if (!window)
-        return false;
-
-    POINT client = screen;
-    RECT clientRect = { 0, 0, 0, 0 };
-    if (!ScreenToClient(window, &client) || !GetClientRect(window, &clientRect))
-        return false;
-    cursor.x = client.x;
-    cursor.y = client.y;
-    cursor.width = clientRect.right - clientRect.left;
-    cursor.height = clientRect.bottom - clientRect.top;
-    return cursor.width > 0 && cursor.height > 0 &&
-           cursor.x >= 0 && cursor.y >= 0 &&
-           cursor.x < cursor.width && cursor.y < cursor.height;
-#else
-    (void) cursor;
-    return false;
-#endif
-}
-
-static bool scaleDifferent(double oldScale, double newScale)
-{
-    if (!std::isfinite(oldScale) || !std::isfinite(newScale) ||
-        oldScale <= 0.0 || newScale <= 0.0)
-        return true;
-    return std::fabs(newScale - oldScale) >
-           1e-6 * std::max(1.0, std::max(oldScale, newScale));
-}
-
-// Read a real cursor sample and, when appropriate, replace the cached viewer
-// anchor. Hover samples are only accepted as a stability check; PenDown and a
-// changed zoom/viewport are allowed to establish a new anchor.
-static bool updateViewerAnchor(OfxPropertySetHandle inArgs, bool allowUpdate,
-                               ViewerCursor *cursorOut = nullptr)
-{
-    double pen[2] = { 0.0, 0.0 };
-    double scale[2] = { 1.0, 1.0 };
-    if (gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 0, &pen[0]) != kOfxStatOK ||
-        gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 1, &pen[1]) != kOfxStatOK ||
-        gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &scale[0]) != kOfxStatOK ||
-        gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &scale[1]) != kOfxStatOK)
-        return false;
-
-    ViewerCursor cursor;
-    if (!readViewerCursor(cursor))
-        return false;
-    if (cursorOut)
-        *cursorOut = cursor;
-
-    ViewerAnchor candidate;
-    if (!viewerAnchorFromCursor(pen[0], pen[1], cursor.x, cursor.y,
-                                cursor.width, cursor.height, scale[0], scale[1], candidate))
-        return false;
-
-    if (!gViewerAnchor.valid || allowUpdate) {
-        const bool hadAnchor = gViewerAnchor.valid;
-        gViewerAnchor = candidate;
-        if (!hadAnchor || allowUpdate)
-            uiLog("ui: viewer anchor update pen=(%.3f,%.3f) cursor=(%d,%d) viewport=(%d,%d) scale=(%.6f,%.6f) origin=(%.3f,%.3f)",
-                  pen[0], pen[1], cursor.x, cursor.y, cursor.width, cursor.height,
-                  scale[0], scale[1], candidate.originX, candidate.originY);
-        return true;
-    }
-
-    const bool viewChanged =
-        cursor.width != gViewerAnchor.viewportWidth ||
-        cursor.height != gViewerAnchor.viewportHeight ||
-        scaleDifferent(gViewerAnchor.reportedScaleX, scale[0]) ||
-        scaleDifferent(gViewerAnchor.reportedScaleY, scale[1]);
-    if (viewChanged) {
-        gViewerAnchor = candidate;
-        uiLog("ui: viewer anchor view update cursor=(%d,%d) viewport=(%d,%d) scale=(%.6f,%.6f) origin=(%.3f,%.3f)",
-              cursor.x, cursor.y, cursor.width, cursor.height, scale[0], scale[1],
-              candidate.originX, candidate.originY);
-        return true;
-    }
-
-    // With a stationary viewer, moving the pointer must not move the computed
-    // origin. Reject an inconsistent sample rather than making the toolbar
-    // follow the mouse. A small tolerance covers integer cursor rounding.
-    const double toleranceX = 2.0 * scale[0];
-    const double toleranceY = 2.0 * scale[1];
-    if (std::fabs(candidate.originX - gViewerAnchor.originX) <= toleranceX &&
-        std::fabs(candidate.originY - gViewerAnchor.originY) <= toleranceY)
-        return true;
-
-    static unsigned long rejectedSamples = 0;
-    if (rejectedSamples++ % 20 == 0)
-        uiLog("ui: viewer anchor rejected pen=(%.3f,%.3f) cursor=(%d,%d) candidate=(%.3f,%.3f) cached=(%.3f,%.3f)",
-              pen[0], pen[1], cursor.x, cursor.y, candidate.originX, candidate.originY,
-              gViewerAnchor.originX, gViewerAnchor.originY);
-    return false;
-}
-
-// PixelScale can change on a wheel zoom without a pen event. Until the next
-// real cursor sample, preserve the last reference point under that zoom.
-static void refreshViewerAnchorForDraw(double scaleX, double scaleY)
-{
-    if (!gViewerAnchor.valid)
-        return;
-
-    ViewerCursor cursor;
-    if (readViewerCursor(cursor) &&
-        (cursor.width != gViewerAnchor.viewportWidth ||
-         cursor.height != gViewerAnchor.viewportHeight)) {
-        gViewerAnchor.valid = false;
-        gToolbarScreenLayoutValid = false;
-        uiLog("ui: viewer anchor invalidated by viewport resize");
-        return;
-    }
-
-    if (!scaleDifferent(gViewerAnchor.reportedScaleX, scaleX) &&
-        !scaleDifferent(gViewerAnchor.reportedScaleY, scaleY))
-        return;
-
-    ViewerAnchor updated;
-    if (viewerAnchorAtScale(gViewerAnchor, scaleX, scaleY, updated)) {
-        gViewerAnchor = updated;
-        uiLog("ui: viewer anchor zoom update scale=(%.6f,%.6f) origin=(%.3f,%.3f)",
-              scaleX, scaleY, updated.originX, updated.originY);
-    } else {
-        gViewerAnchor.valid = false;
-        gToolbarScreenLayoutValid = false;
-        uiLog("ui: viewer anchor invalidated by zoom");
-    }
 }
 
 namespace {
@@ -551,15 +400,15 @@ static void drawSquareHandle(OfxDrawContextHandle ctx, const OfxPointD &c, doubl
 }
 
 // Toolbar rectangles use canonical display coordinates. Drawing and hit-testing
-// consume the same shared five-control layout.
+// consume the same shared nine-control layout.
 using OverlayRect = barry_toolbar::Rect;
 constexpr int kToolbarButtonCount = barry_toolbar::kButtonCount;
 
-// The control box is one row of five 96x36-pixel cells. Its default origin is
-// the viewer's bottom-left corner, calibrated from the actual Windows cursor
-// and canonical pen position. Resolve's PenViewportPosition is deliberately
-// not used. The legacy below/above-shape positions are retained for existing
-// projects. pts are DISPLAY-space points.
+// The control box is a 5+4 grid of 96x36-pixel cells. Its default origin is
+// the canonical image's bottom-left corner. Resolve does not provide a
+// consistent pen/viewport-to-canonical mapping, so a pen-derived viewport
+// origin must not be used for placement. The legacy below/above-shape
+// positions are retained for existing projects. pts are DISPLAY-space points.
 static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts,
                                double psx, double psy,
                                OverlayRect out[kToolbarButtonCount], OverlayRect *panelOut)
@@ -573,10 +422,6 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts,
         psy = 1.0;
         uiLog("ui: toolbar y scale fallback=%.6f", psy);
     }
-    const bool viewerAnchored = gControllerPos == 0 && gViewerAnchor.valid;
-    // PixelScale comes from the current Draw. Do not reuse the cached anchor
-    // scale here: it can be stale after a zoom and makes the controls grow or
-    // shrink with the viewer instead of staying screen-sized.
 
     const BBox b = bboxOf(dispPts);
     if (gControllerPos != 0 && !b.valid)
@@ -601,18 +446,9 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts,
     } else if (gControllerPos == 2) {   // above the shape, left-aligned
         x = b.x0;
         y = b.y1 + marginY;
-    } else if (viewerAnchored) {
-        x = gViewerAnchor.originX + marginX;
-        y = gViewerAnchor.originY + marginY;
     }
-    // Until the first real viewer sample arrives, keep the last safe layout
-    // only as a temporary fallback. This is not the persistent image-anchor
-    // default; diagnostics make the calibration state visible in the log.
-    if (gControllerPos == 0 && !viewerAnchored) {
-        static unsigned long fallbackLogs = 0;
-        if (fallbackLogs++ % 30 == 0)
-            uiLog("ui: viewer toolbar fallback anchor unavailable; using canonical origin");
-    }
+    // Mode 0 deliberately stays at (marginX, marginY): canonical image
+    // coordinates, independent of the pointer and of viewer pan/zoom data.
 
     if (gControllerPos != 0) {
         // Shape-relative anchors stay inside the frame when it is known.
@@ -646,24 +482,6 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts,
     if (panelOut)
         *panelOut = layout.panel;
     return true;
-}
-
-// Cache the exact drawn rectangles in the viewer window's top-left coordinate
-// system. PenDown can then hit-test the real cursor without converting through
-// Resolve's unreliable PenViewportPosition property.
-static void cacheToolbarScreenLayout()
-{
-    gToolbarScreenLayoutValid = false;
-    if (!gToolbarLayoutValid || gControllerPos != 0 || !gViewerAnchor.valid)
-        return;
-
-    barry_toolbar::Layout screen;
-    if (!barry_toolbar::makeViewerScreenLayout(
-            gToolbarLayout, gViewerAnchor.originX, gViewerAnchor.originY,
-            gViewerAnchor.viewportHeight, screen))
-        return;
-    gToolbarScreenLayout = screen;
-    gToolbarScreenLayoutValid = true;
 }
 
 // Built-in 5x7 bitmap lettering used as a fallback when the host does not
@@ -753,25 +571,28 @@ static void drawButtonText(OfxDrawContextHandle ctx, const char *label, const Ov
     }
 }
 
-// Draw the five real viewer controls. Toggle state is shown by a yellow
-// border and green text; inactive buttons are white.
+// Draw the nine real viewer controls. Toggle state is shown by a yellow
+// border and green text; RESET is red and the other buttons are white.
 static void drawOverlayButtons(OfxDrawContextHandle ctx,
                                const OverlayRect r[kToolbarButtonCount],
                                const OverlayRect *panel)
 {
     (void) panel; // no enclosing panel is drawn
     const bool on[kToolbarButtonCount] = {
-        gResizeMode, gCropMode, gAddPointMode, gEdgeEditMode, gShowHandles
+        gResizeMode, gCropMode, gAddPointMode, gEdgeEditMode,
+        gLockProp, gShowHandles, gControllerLabels, false, false
     };
     const float op = (float) std::max(0.2, std::min(1.0, gControllerOpacity / 100.0));
     OfxRGBAColourF white  = { 1.00f, 1.00f, 1.00f, op };
     OfxRGBAColourF green  = { 0.35f, 1.00f, 0.45f, op };
+    OfxRGBAColourF red    = { 1.00f, 0.40f, 0.40f, op };
     OfxRGBAColourF yellow = { 1.00f, 0.80f, 0.10f, op };
     OfxRGBAColourF border = { 0.65f, 0.70f, 0.75f, op };
     OfxRGBAColourF face   = { 0.045f, 0.055f, 0.07f, op };
 
     for (int i = 0; i < kToolbarButtonCount; ++i) {
-        const bool isOn = on[i];
+        const bool isOn = i < 7 && on[i];
+        const barry_toolbar::ToolbarAction action = barry_toolbar::actionForButton(i);
         OfxPointD corners[2] = { { r[i].x0, r[i].y0 }, { r[i].x1, r[i].y1 } };
         gDrawHost->setColour(ctx, &face);
         gDrawHost->draw(ctx, kOfxDrawPrimitiveRectangle, corners, 2);
@@ -784,7 +605,8 @@ static void drawOverlayButtons(OfxDrawContextHandle ctx,
 
         const char *text = gControllerLabels ? barry_toolbar::label(i)
                                              : barry_toolbar::shortLabel(i);
-        gDrawHost->setColour(ctx, isOn ? &green : &white);
+        gDrawHost->setColour(ctx, action == barry_toolbar::ActionReset ? &red
+                                              : (isOn ? &green : &white));
         drawButtonText(ctx, text, r[i]);
     }
     static unsigned long uiToolbarDrawSequence = 0;
@@ -975,14 +797,8 @@ static bool loadPolygonParam(OfxPropertySetHandle inArgs, const void *inst)
         if (vals.readDouble(pname::kControllerSize, dv))
             gControllerSize = std::max(50.0, std::min(200.0, dv));
         int iv = 0;
-        if (vals.readInt(pname::kControllerPos, iv)) {
-            const int previousPos = gControllerPos;
+        if (vals.readInt(pname::kControllerPos, iv))
             gControllerPos = std::max(0, std::min(2, iv));
-            if (previousPos != gControllerPos) {
-                gToolbarLayoutValid = false;
-                gToolbarScreenLayoutValid = false;
-            }
-        }
         dv = 90.0;
         if (vals.readDouble(pname::kControllerOpacity, dv))
             gControllerOpacity = std::max(20.0, std::min(100.0, dv));
@@ -1074,14 +890,8 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
             gOverlayStates.find(gSelectedInstance) == gOverlayStates.end())
             gSelectedInstance = inst;
         const bool canvasSelected = gSelectedInstance == inst;
-        // A Draw either rebuilds both layouts or leaves no stale hit target.
-        gToolbarLayoutValid = false;
-        gToolbarScreenLayoutValid = false;
-
-        double drawScale[2] = { 1.0, 1.0 };
-        if (gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &drawScale[0]) == kOfxStatOK &&
-            gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &drawScale[1]) == kOfxStatOK)
-            refreshViewerAnchorForDraw(drawScale[0], drawScale[1]);
+        if (!canvasSelected)
+            gToolbarLayoutValid = false;
 
         if (!loadPolygonParam(inArgs, inst)) {
             logLine("draw: could not load effect parameters");
@@ -1118,10 +928,8 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
                 gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &ps[0]);
                 gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &ps[1]);
                 OverlayRect rects[kToolbarButtonCount], panel;
-                if (overlayButtonRects(mo, ps[0], ps[1], rects, &panel)) {
-                    cacheToolbarScreenLayout();
+                if (overlayButtonRects(mo, ps[0], ps[1], rects, &panel))
                     drawOverlayButtons(ctx, rects, &panel);
-                }
             }
             return kOfxStatOK;
         }
@@ -1289,10 +1097,8 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         // on PenDown makes the toolbar appear to vanish during normal clicks.
         if (canvasSelected) {
             OverlayRect rects[kToolbarButtonCount], panel;
-            if (overlayButtonRects(gPoints, pscale[0], pscale[1], rects, &panel)) {
-                cacheToolbarScreenLayout();
+            if (overlayButtonRects(gPoints, pscale[0], pscale[1], rects, &panel))
                 drawOverlayButtons(ctx, rects, &panel);
-            }
         }
 
         return kOfxStatOK;
@@ -1310,18 +1116,15 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         // makes the shape feel as though it vanished or ignores the click.
         if (inst) selectOverlayInstance(inst);
 
-        ViewerCursor cursor;
-        const bool cursorValid = updateViewerAnchor(inArgs, true, &cursor);
-
         double penArr[2] = { 0.0, 0.0 };
         double scale[2] = { 1.0, 1.0 };
         gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 0, &penArr[0]);
         gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 1, &penArr[1]);
         gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &scale[0]);
         gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &scale[1]);
-        int hostViewport[2] = { -1, -1 };
-        gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 0, &hostViewport[0]);
-        gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 1, &hostViewport[1]);
+        int viewport[2] = { -1, -1 };
+        gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 0, &viewport[0]);
+        gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 1, &viewport[1]);
         OfxPointD rawPen{ penArr[0], penArr[1] };
         OfxPointD pen = displayToShape(rawPen);   // shape space
         // Hit-test in display space, exactly where the handles are drawn.
@@ -1330,16 +1133,15 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         for (OfxPointD &p : dispPoints)
             p = shapeToDisplay(p);
 
-        uiLog("ui: penDown instance=%p pen=(%.3f,%.3f) cursor=(%d,%d) viewport=(%d,%d) hostViewport=(%d,%d) cursorValid=%d scale=(%.6f,%.6f) points=%zu track=%d",
-              inst, rawPen.x, rawPen.y, cursor.x, cursor.y, cursor.width, cursor.height,
-              hostViewport[0], hostViewport[1], cursorValid ? 1 : 0,
-              scale[0], scale[1], gPoints.size(), gTrackActive);
+        uiLog("ui: penDown instance=%p pen=(%.3f,%.3f) viewport=(%d,%d) scale=(%.6f,%.6f) points=%zu track=%d",
+              inst, rawPen.x, rawPen.y, viewport[0], viewport[1], scale[0], scale[1], gPoints.size(), gTrackActive);
         gDragIndex = -1;
         endDrag();
 
         // ---- 0) On-screen control box ------------------------------------
-        // The same rectangles are used by Draw and PenDown. The five buttons
-        // toggle their Inspector parameters. Clicking a button starts no drag.
+        // The same rectangles are used by Draw and PenDown. The first seven
+        // buttons toggle their Inspector parameters; RESET and CENTER write
+        // the existing transform parameters. Clicking a button starts no drag.
         {
             const std::vector<OfxPointD> toolbarPoints = gTrackActive
                 ? trackOutlineDisplay() : dispPoints;
@@ -1348,10 +1150,7 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
             // Use the layout from the last Draw whenever one exists. A pen
             // event can arrive before the next redraw after a zoom or edit;
             // recomputing here would hit-test a different toolbar than the
-            // one the user actually clicked. If viewer anchoring just became
-            // available, however, the old fallback is not the layout to use.
-            if (gControllerPos == 0 && !gToolbarScreenLayoutValid)
-                gToolbarLayoutValid = false;
+            // one the user actually clicked.
             bool haveLayout = gToolbarLayoutValid;
             if (haveLayout) {
                 panel = gToolbarLayout.panel;
@@ -1360,23 +1159,12 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
             } else {
                 haveLayout = overlayButtonRects(toolbarPoints, scale[0], scale[1],
                                                 rects, &panel);
-                if (haveLayout)
-                    cacheToolbarScreenLayout();
             }
-
-            // Viewer mode has an exact window-space copy of the drawn
-            // rectangles. Use the real cursor for that hit test; all other
-            // modes retain the canonical display-space hit test.
-            const bool screenHit = gControllerPos == 0 && cursorValid &&
-                                   gToolbarScreenLayoutValid;
-            const int button = screenHit
-                ? barry_toolbar::buttonAt(gToolbarScreenLayout, cursor.x, cursor.y)
-                : haveLayout
-                    ? barry_toolbar::buttonAt(gToolbarLayout, rawPen.x, rawPen.y) : -1;
-            const OverlayRect &hitPanel = screenHit ? gToolbarScreenLayout.panel : panel;
-            uiLog("ui: toolbar hit test layout=%d screen=%d button=%d pen=(%.3f,%.3f) cursor=(%d,%d) panel=(%.2f,%.2f)-(%.2f,%.2f)",
-                  haveLayout, screenHit ? 1 : 0, button, rawPen.x, rawPen.y,
-                  cursor.x, cursor.y, hitPanel.x0, hitPanel.y0, hitPanel.x1, hitPanel.y1);
+            const int button = haveLayout
+                ? barry_toolbar::buttonAt(gToolbarLayout, rawPen.x, rawPen.y) : -1;
+            uiLog("ui: toolbar hit test layout=%d button=%d pen=(%.3f,%.3f) panel=(%.2f,%.2f)-(%.2f,%.2f)",
+                  haveLayout, button, rawPen.x, rawPen.y,
+                  panel.x0, panel.y0, panel.x1, panel.y1);
             if (button >= 0) {
                 void *buttonInst = nullptr;
                 gPropHost->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &buttonInst);
@@ -1392,30 +1180,42 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
                         gParamHost->paramEditBegin(buttonParams, "Viewer button");
                         const barry_toolbar::ToolbarAction buttonAction =
                             barry_toolbar::actionForButton(button);
-                        const char *parameterName = nullptr;
-                        bool *localValue = nullptr;
-                        switch (buttonAction) {
-                        case barry_toolbar::ActionResize:
-                            parameterName = pname::kResizeMode; localValue = &gResizeMode; break;
-                        case barry_toolbar::ActionCrop:
-                            parameterName = pname::kCropMode; localValue = &gCropMode; break;
-                        case barry_toolbar::ActionAddPoint:
-                            parameterName = pname::kAddPointMode; localValue = &gAddPointMode; break;
-                        case barry_toolbar::ActionEdge:
-                            parameterName = pname::kEdgeEditMode; localValue = &gEdgeEditMode; break;
-                        case barry_toolbar::ActionGuides:
-                            parameterName = pname::kShowHandles; localValue = &gShowHandles; break;
-                        default:
-                            break;
-                        }
-                        if (parameterName && localValue) {
-                            const bool next = !*localValue;
-                            values.setBool(parameterName, next);
+                        if (barry_toolbar::isToggle(buttonAction)) {
+                            const char *names[7] = {
+                                pname::kResizeMode, pname::kCropMode, pname::kAddPointMode,
+                                pname::kEdgeEditMode, pname::kLockProportions,
+                                pname::kShowHandles, pname::kControllerLabels
+                            };
+                            const bool current[7] = {
+                                gResizeMode, gCropMode, gAddPointMode, gEdgeEditMode,
+                                gLockProp, gShowHandles, gControllerLabels
+                            };
+                            const bool next = !current[button];
+                            values.setBool(names[button], next);
                             // Keep the local view coherent before the next Draw.
-                            *localValue = next;
-                            logLine("viewer button: toggle updated");
+                            if (button == 0) gResizeMode = next;
+                            else if (button == 1) gCropMode = next;
+                            else if (button == 2) gAddPointMode = next;
+                            else if (button == 3) gEdgeEditMode = next;
+                            else if (button == 4) gLockProp = next;
+                            else if (button == 5) gShowHandles = next;
+                            else gControllerLabels = next;
+                        } else if (buttonAction == barry_toolbar::ActionReset) {
+                            values.setDouble(pname::kShapeScale, 100.0);
+                            values.setDouble(pname::kShapeWidth, 100.0);
+                            values.setDouble(pname::kShapeHeight, 100.0);
+                            values.setDouble(pname::kShapeRotation, 0.0);
+                            values.setDouble(pname::kOffsetX, 0.0);
+                            values.setDouble(pname::kOffsetY, 0.0);
+                        } else if (buttonAction == barry_toolbar::ActionCenter) {
+                            values.setDouble(pname::kOffsetX, 0.0);
+                            values.setDouble(pname::kOffsetY, 0.0);
                         }
                         gParamHost->paramEditEnd(buttonParams);
+                        logLine(buttonAction == barry_toolbar::ActionReset
+                                ? "viewer button: transform reset"
+                                : buttonAction == barry_toolbar::ActionCenter
+                                  ? "viewer button: shape centred" : "viewer button: toggle updated");
                     }
                 }
                 return kOfxStatOK;
@@ -1653,9 +1453,6 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
 
     // ----------------------------------------------------------- PenMotion
     if (strcmp(action, kOfxInteractActionPenMotion) == 0) {
-        // Hover samples can initialize or validate the viewer anchor even
-        // when there is no active shape drag to trap.
-        updateViewerAnchor(inArgs, false);
         static unsigned long uiMotionSequence = 0;
         if (uiMotionSequence++ % 20 == 0)
             uiLog("ui: penMotion drag=%d index=%d", gDragMode, gDragIndex);
