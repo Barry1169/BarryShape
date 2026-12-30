@@ -97,7 +97,7 @@ constexpr const char *kMorphTo = "morphTo";
 constexpr const char *kMorphAmount = "morphAmount";
 constexpr const char *kMorphFlip = "morphFlip";
 
-// Viewer controls (on-screen controller panel + overlay toggles)
+// Viewer editing controls and toolbar appearance settings
 constexpr const char *kViewerGroup = "viewerGroup";
 // The canvas modes are stored as booleans so existing projects keep their
 // values. Resize defaults on; Add Point is opt-in so normal transform drags
@@ -112,7 +112,7 @@ constexpr const char *kLockProportions = "lockProportions";
 constexpr const char *kShowHandles = "showHandles";
 constexpr const char *kControllerLabels = "controllerLabels";
 constexpr const char *kControllerSize = "controllerSize";
-// Legacy saved-project value; the toolbar is now always viewer-fixed.
+// Toolbar placement: viewer bottom-left, below shape, or above shape.
 constexpr const char *kControllerPos = "controllerPos";
 constexpr const char *kControllerOpacity = "controllerOpacity";
 

@@ -15,5 +15,5 @@ extern OfxDrawSuiteV1        *gDrawHost;    // optional suite
 // Maximum number of points. One keyframeable parameter pair per point.
 static const int kMaxPts = 16;
 
-// Debug log. Off unless OFX_DEBUG_LOG is 1 (see Host.cpp).
+// Diagnostic log. Enabled by default for UI troubleshooting; see Host.cpp.
 void logLine(const char *text);

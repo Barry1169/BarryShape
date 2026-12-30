@@ -95,24 +95,28 @@ will not appear until you quit and relaunch it.
      keeps a corner resize proportional.
    - Drag the rotation handle to rotate around the shape's bounding-box center.
      Hold **Shift** to snap to 15-degree increments.
-   - The toolbar uses six buttons—RESIZE, CROP, ADD PT, EDGE, LOCK, and LABELS—in
-     a compact 3x2 layout anchored to the viewer rather than the shape. It stays
-     visible during drags, and viewer pen movement updates its viewport anchor.
-     GUIDES, RESET, and CENTER are no longer viewer buttons; Show viewer handles
-     and the transform/offset parameters remain in the Inspector. The legacy
-     Controller position value is retained for saved-project compatibility but no
-     longer moves the toolbar. Yellow borders and green text indicate enabled toggles.
+   - The viewer includes nine working controls: **RESIZE**, **CROP**, **ADD PT**,
+     **EDGE**, **LOCK**, **GUIDES**, **LABELS**, **RESET**, and **CENTER**.
+     The first seven toggle their corresponding Inspector settings; **RESET**
+     restores the transform defaults and **CENTER** clears both offsets. The
+     toolbar is anchored to the viewer by default, stays visible during drags,
+     and viewer pen movement updates its viewport anchor. Controller size/opacity
+     adjust its appearance; **Show button names** switches between full names
+     and compact labels. The legacy below/above-shape position setting remains
+     available for existing projects.
 
    Resize updates Width/Height and Rotation through the same parameters as the
-   Inspector, preserving existing keys and saved settings. **Crop** drags one
-   edge independently; for a rectangle, the top edge moves without moving the
-   bottom edge. **Add Point** is off by default for new effects and enables the
-   advanced vertex tools plus edge insertion. Turn **Resize** off or enable
-   **Add Point** when you want to drag individual vertices. Alt-delete remains
-   available on Windows. For the legacy append-a-point action, use
-   **Shift+click empty canvas** while Add Point is enabled; a plain empty-canvas
-   click no longer changes the polygon. Existing projects keep their saved mode
-   values.
+   Inspector, preserving existing keys and saved settings. The Inspector's
+   **Resize mode**, **Crop mode**, **Add-point mode**, **Lock proportions**, and
+   **Show viewer handles** controls retain the editing behaviour. **Crop** drags
+   one edge independently; for a rectangle, the top edge moves without moving
+   the bottom edge. **Add-point mode** is off by default for new effects and
+   enables the advanced vertex tools plus edge insertion. Turn **Resize mode**
+   off or enable **Add-point mode** in the Inspector when you want to drag
+   individual vertices. Alt-delete remains available on Windows. For the legacy
+   append-a-point action, use **Shift+click empty canvas** while Add Point is
+   enabled; a plain empty-canvas click no longer changes the polygon. Existing
+   projects keep their saved mode values.
 4. Adjust Fill/Stroke/Corner radius/Transform in the Inspector.
    Keyframe the Shape dropdown (Auto Key on) to morph between presets.
 
@@ -135,9 +139,11 @@ will not appear until you quit and relaunch it.
 
 - A new effect shows a triangle — if you cleared the shape, re-pick one in
   the Shape dropdown.
-- Turn on the debug log to see what the host reports: set `OFX_DEBUG_LOG`
-  to `1` in `src/Host.cpp`, rebuild/reinstall, restart Resolve, then look
-  for `BarryShape.log` in your `%TEMP%` folder.
+- UI and host diagnostic logging is enabled by default. Rebuild/reinstall,
+  restart Resolve, reproduce the viewer issue, then look for `BarryShape.log`
+  in your `%TEMP%` folder. Entries prefixed `ui:` cover selection, drawing,
+  viewport anchoring, and toolbar hit-testing. Set `OFX_DEBUG_LOG` to `0` in
+  `src/Host.cpp` and rebuild to disable file output.
 
 **Build errors**
 

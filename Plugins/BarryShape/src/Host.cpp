@@ -4,11 +4,11 @@
 #include <cstdlib>
 #include <cstring>
 
-// Debug log. OFF by default, so nobody else's machine ever gets a file written.
-// To debug, change the 0 below to 1, rebuild, and BarryShape.log is written to
-// the TEMP folder (Resolve's own folders are usually not writable).
+// Diagnostic log. Enabled for viewer/UI troubleshooting; set this to 0 to
+// disable file output. BarryShape.log is written to TEMP (Resolve's own
+// folders are usually not writable).
 #ifndef OFX_DEBUG_LOG
-#define OFX_DEBUG_LOG 0
+#define OFX_DEBUG_LOG 1
 #endif
 
 OfxHost               *gHost       = nullptr;
