@@ -95,9 +95,12 @@ will not appear until you quit and relaunch it.
      keeps a corner resize proportional.
    - Drag the rotation handle to rotate around the shape's bounding-box center.
      Hold **Shift** to snap to 15-degree increments.
-   - The viewer includes five working controls in one row at the viewer’s
-     lower-left: **RESIZE**, **CROP**, **ADD PT**, **EDGE**, and **GUIDES**.
-     **LOCK proportions** and **Show button names** remain Inspector options.
+   - The viewer includes four working controls in one row at the viewer’s
+     lower-left: **RESIZE**, **CROP**, **ADD PT**, and **GUIDES**.
+     **CROP** enables independent edge dragging; the old hidden Edge parameter
+     remains for saved-project compatibility but has no separate toolbar button.
+     **ADD PT** shows a yellow hover marker at the exact edge point that will be
+     inserted. **LOCK proportions** and **Show button names** remain Inspector options.
      The panel keeps a constant screen size and stable position while the
      viewer zooms or pans; drawing and pointer hit-testing use the same
      rectangles. It uses the same V1 OpenGL overlay path as BarryBgRemover and
@@ -113,7 +116,8 @@ will not appear until you quit and relaunch it.
    **Resize mode**, **Crop mode**, **Add-point mode**, **Lock proportions**, and
    **Show viewer handles** controls retain the editing behaviour. **Crop** drags
    one edge independently; for a rectangle, the top edge moves without moving
-   the bottom edge. **Add-point mode** is off by default for new effects and
+   the bottom edge. Crop and Add Point are mutually exclusive in the viewer.
+   **Add-point mode** is off by default for new effects and
    enables the advanced vertex tools plus edge insertion. Turn **Resize mode**
    off or enable **Add-point mode** in the Inspector when you want to drag
    individual vertices. Alt-delete remains available on Windows. For the legacy
@@ -122,6 +126,29 @@ will not appear until you quit and relaunch it.
    projects keep their saved mode values.
 4. Adjust Fill/Stroke/Corner radius/Transform in the Inspector.
    Keyframe the Shape dropdown (Auto Key on) to morph between presets.
+
+## Windows build with an external OpenFX SDK
+
+From an **x64 Native Tools Command Prompt for VS 2022**, these commands use
+`D:\DavinciWorkspace\BarryStroke\DaVinciPlugins` as the workspace and
+`D:\DavinciWorkspace\openfx` as the SDK checkout:
+
+```bat
+set "WORKSPACE=D:\DavinciWorkspace\BarryStroke\DaVinciPlugins"
+set "OFX_SDK_DIR=D:\DavinciWorkspace\openfx"
+set "BARRY_CMAKE_GENERATOR=Visual Studio 17 2022"
+cd /d "%WORKSPACE%\Plugins\BarryShape"
+dir "%OFX_SDK_DIR%\include\ofxImageEffect.h"
+build-install.bat
+```
+
+Do not run the installer if the `dir` command cannot find that header. The
+standalone script configures an x64 Release build, runs the tests, stages the
+bundle, and installs it under `%CommonProgramFiles%\OFX\Plugins` (normally
+`C:\Program Files\Common Files\OFX\Plugins`). Restart DaVinci Resolve after
+installation. If you use Visual Studio 2026 instead, leave
+`BARRY_CMAKE_GENERATOR` unset and use CMake 4.2 or newer, as required by that
+script.
 
 ## Troubleshooting
 

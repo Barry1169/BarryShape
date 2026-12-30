@@ -132,6 +132,76 @@ static inline bool viewerProjectionConsistentWithReportedScale(const ViewerProje
     return std::fabs(densityX - densityY) <= tolerance;
 }
 
+// CROP and the hidden legacy Edge parameter perform the same operation.
+// ADD PT has priority when an old project has more than one mode enabled.
+static inline bool edgeEditActive(bool addPointMode, bool cropMode, bool legacyEdgeMode)
+{
+    return !addPointMode && (cropMode || legacyEdgeMode);
+}
+
+// A possible new vertex on a polygon edge. insertAt is the position at which
+// the vertex should be inserted in the point array (edge + 1, including the
+// closing edge). The point is projected onto the segment, not merely copied
+// from the cursor, so a hover preview and the actual insertion agree exactly.
+template <class P>
+struct EdgeInsertion {
+    std::size_t edge = 0;
+    std::size_t insertAt = 0;
+    P point{};
+    double distanceSq = 0.0;
+};
+
+template <class P>
+static inline bool nearestEdgeInsertion(const std::vector<P> &points,
+                                        const P &cursor,
+                                        double maxDistance,
+                                        EdgeInsertion<P> &out)
+{
+    if (points.size() < 2 || !std::isfinite(cursor.x) || !std::isfinite(cursor.y) ||
+        !std::isfinite(maxDistance) || maxDistance < 0.0)
+        return false;
+    const double maxDistanceSq = maxDistance * maxDistance;
+    if (!std::isfinite(maxDistanceSq))
+        return false;
+
+    const std::size_t n = points.size();
+    const std::size_t edgeCount = n >= 3 ? n : 1; // two points form one open segment
+    double best = maxDistanceSq;
+    bool found = false;
+    EdgeInsertion<P> candidate;
+    for (std::size_t i = 0; i < edgeCount; ++i) {
+        const P &a = points[i];
+        const P &b = points[(i + 1) % n];
+        if (!std::isfinite(a.x) || !std::isfinite(a.y) ||
+            !std::isfinite(b.x) || !std::isfinite(b.y))
+            continue;
+        const double dx = b.x - a.x;
+        const double dy = b.y - a.y;
+        const double len2 = dx * dx + dy * dy;
+        double t = len2 > 1e-24
+            ? ((cursor.x - a.x) * dx + (cursor.y - a.y) * dy) / len2
+            : 0.0;
+        t = std::max(0.0, std::min(1.0, t));
+        P closest = a;
+        closest.x = a.x + t * dx;
+        closest.y = a.y + t * dy;
+        const double cx = closest.x - cursor.x;
+        const double cy = closest.y - cursor.y;
+        const double d2 = cx * cx + cy * cy;
+        if (std::isfinite(d2) && d2 <= best) {
+            best = d2;
+            candidate.edge = i;
+            candidate.insertAt = i + 1;
+            candidate.point = closest;
+            candidate.distanceSq = d2;
+            found = true;
+        }
+    }
+    if (found)
+        out = candidate;
+    return found;
+}
+
 // Move one closed-polygon edge along its own normal. Only the two vertices
 // belonging to that edge change; all other vertices are copied unchanged.
 // For a rectangle's top edge this raises/lowers just the two top vertices,

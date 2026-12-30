@@ -1,4 +1,4 @@
-// Standalone checks for the viewer's independent-edge Crop maths.
+// Standalone checks for Crop edge maths and ADD PT insertion maths.
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -286,6 +286,44 @@ int main()
               viewerProjectionToViewport(p, p.originX + 8.0 * p.pixelScaleX,
                                          p.originY + 8.0 * p.pixelScaleY, x, y) &&
               near(x, 20.0) && near(y, 28.0));
+    }
+
+    // The visible CROP action replaces EDGE without breaking old projects.
+    check("legacy Edge still enables independent edge dragging",
+          edgeEditActive(false, false, true));
+    check("ADD PT overrides a saved legacy Edge value",
+          !edgeEditActive(true, false, true));
+    check("ADD PT overrides every simultaneously saved edit mode",
+          !edgeEditActive(true, true, true));
+    check("CROP enables independent edge dragging",
+          edgeEditActive(false, true, false));
+    check("no edit mode leaves edge dragging off",
+          !edgeEditActive(false, false, false));
+
+    // ADD PT hover and insertion use the same projected edge point.
+    {
+        std::vector<Pt> square = { { 0, 0 }, { 10, 0 }, { 10, 10 }, { 0, 10 } };
+        EdgeInsertion<Pt> insertion;
+        check("nearest edge insertion is found",
+              nearestEdgeInsertion(square, Pt{ 5, 2 }, 3.0, insertion));
+        check("insertion is projected onto the edge",
+              near(insertion.point.x, 5.0) && near(insertion.point.y, 0.0));
+        check("insertion index follows the hovered edge",
+              insertion.edge == 0 && insertion.insertAt == 1);
+        check("closing edge inserts at the end",
+              nearestEdgeInsertion(square, Pt{ -2, 5 }, 3.0, insertion) &&
+              insertion.edge == 3 && insertion.insertAt == 4 &&
+              near(insertion.point.x, 0.0) && near(insertion.point.y, 5.0));
+        check("hover outside the edge radius is rejected",
+              !nearestEdgeInsertion(square, Pt{ 5, 5 }, 1.0, insertion));
+        check("non-finite hover is rejected",
+              !nearestEdgeInsertion(square, Pt{ NAN, 0 }, 3.0, insertion));
+
+        std::vector<Pt> line = { { 0, 0 }, { 10, 0 } };
+        check("two-point shapes use one open segment",
+              nearestEdgeInsertion(line, Pt{ 5, 2 }, 3.0, insertion) &&
+              insertion.insertAt == 1 && near(insertion.point.x, 5.0) &&
+              near(insertion.point.y, 0.0));
     }
 
     std::printf("%d checks, %d failures\n", checks, failures);

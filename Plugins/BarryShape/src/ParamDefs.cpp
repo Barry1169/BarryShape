@@ -283,7 +283,7 @@ const std::vector<ParamDef> &paramDefinitions()
         defBool(pname::kBgTransparent, "Transparent background", 0),
 
         // ---- Viewer controls ---------------------------------------------
-        // Viewer editing toggles and appearance settings. The five toolbar
+        // Viewer editing toggles and appearance settings. The four toolbar
         // buttons write the mode parameters; LOCK and button names remain
         // Inspector-only settings. The legacy position value remains for
         // saved-project compatibility. See Overlay.cpp.
