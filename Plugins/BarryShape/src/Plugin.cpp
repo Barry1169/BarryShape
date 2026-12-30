@@ -38,6 +38,7 @@ static OfxStatus onLoad(void)
     gEffectHost = (OfxImageEffectSuiteV1 *) gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
     gPropHost   = (OfxPropertySuiteV1 *)    gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1);
     gParamHost  = (OfxParameterSuiteV1 *)   gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
+    gInteractHost = (OfxInteractSuiteV1 *) gHost->fetchSuite(gHost->host, kOfxInteractSuite, 1);
 
     // The draw suite is optional, so it is not part of the checks below.
     gDrawHost = (OfxDrawSuiteV1 *) gHost->fetchSuite(gHost->host, kOfxDrawSuite, 1);
@@ -89,8 +90,10 @@ static OfxStatus describe(OfxImageEffectHandle effect)
     gPropHost->propSetInt(effectProps, kOfxImageEffectPropSupportsMultiResolution, 0, 1);
     gPropHost->propSetInt(effectProps, kOfxImageEffectPropSupportsTiles, 0, 1);
 
-    // Ask the host to show an overlay. V2 means we draw with the DrawSuite.
-    gPropHost->propSetPointer(effectProps, kOfxImageEffectPluginPropOverlayInteractV2, 0, (void *) overlayMainV2);
+    // Match BarryBgRemover: use the legacy OpenGL interact (V1). Resolve can
+    // choose V2 when both entries are registered, but V2 does not guarantee a
+    // current GL context or the viewer matrices needed for a fixed toolbar.
+    gPropHost->propSetPointer(effectProps, kOfxImageEffectPluginPropOverlayInteractV1, 0, (void *) overlayMainV1);
 
     return kOfxStatOK;
 }
@@ -106,8 +109,10 @@ static OfxStatus onInstanceChanged(OfxImageEffectHandle effect, OfxPropertySetHa
 
     OfxParamSetHandle ps = nullptr;
     gEffectHost->getParamSet(effect, &ps);
+    double changeTime = 0.0;
+    gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &changeTime);
 
-    // Shape dropdown: 0 = Custom (do nothing), 1..6 = Triangle, Rectangle, Circle, Star, Heart, Arrow.
+    // Shape dropdown: 0 = Custom, 1..5 = Triangle, Rectangle, Circle, Star, Arrow.
     // A preset is loaded only when the dropdown really moves to a DIFFERENT shape than the last one loaded.
     // When the dropdown has two or more keyframes, the keyframes animate the shape and nothing is loaded.
     if (strcmp(changed, pname::kShapeKind) == 0) {
@@ -126,17 +131,15 @@ static OfxStatus onInstanceChanged(OfxImageEffectHandle effect, OfxPropertySetHa
         if (kind == 0) {
             if (done != 0 && dh)
                 gParamHost->paramSetValue(dh, 0);
-            return kOfxStatOK;
-        }
-        if (keys < 2 && kind >= 1 && kind <= kTemplateCount && kind != done) {
+        } else if (keys < 2 && kind >= 1 && kind <= kTemplateCount && kind != done) {
             applyShapeTemplate(effect, inArgs, kind - 1);
-            // The outline changed: re-arrange the radius sliders right away.
-            std::vector<OfxPointD> vpts;
-            std::vector<int> vslots;
-            readSlotPoints(ps, 0.0, vpts, &vslots);
-            gVisSig.clear();
-            applyVisibility(ps, vslots);
         }
+        // ShapeKind also controls the geometry/points Inspector rules, including
+        // when a keyframed dropdown changes without loading a preset.
+        std::vector<OfxPointD> vpts;
+        std::vector<int> vslots;
+        readSlotPoints(ps, changeTime, vpts, &vslots);
+        applyVisibility(ps, vslots, changeTime);
         return kOfxStatOK;
     }
 
@@ -167,9 +170,8 @@ static OfxStatus onInstanceChanged(OfxImageEffectHandle effect, OfxPropertySetHa
         }
         std::vector<OfxPointD> vpts;
         std::vector<int> vslots;
-        readSlotPoints(ps, 0.0, vpts, &vslots);
-        gVisSig.clear();
-        applyVisibility(ps, vslots);
+        readSlotPoints(ps, changeTime, vpts, &vslots);
+        applyVisibility(ps, vslots, changeTime);
         return kOfxStatOK;
     }
 
@@ -182,7 +184,7 @@ static OfxStatus onInstanceChanged(OfxImageEffectHandle effect, OfxPropertySetHa
     // Push buttons: Layer 2 classifies the name, this wiring layer acts on it.
     // The old hidden preset buttons still work if an old project triggers them.
     switch (classifyButton(changed)) {
-    case ButtonAction::ClearShape:     writeOrderOnly(effect, ""); return kOfxStatOK;
+    case ButtonAction::ClearShape:     writeOrderOnly(effect, "", inArgs); return kOfxStatOK;
     case ButtonAction::CopyRadius:     copyRadiusToAll(effect, inArgs); return kOfxStatOK;
     case ButtonAction::ShapeTriangle:  applyShapeTemplate(effect, inArgs, 0); return kOfxStatOK;
     case ButtonAction::ShapeRectangle: applyShapeTemplate(effect, inArgs, 1); return kOfxStatOK;
@@ -218,11 +220,13 @@ static OfxStatus pluginMain(const char *action, const void *handle,
         if (strcmp(action, kOfxImageEffectActionDescribeInContext) == 0)
             return describeInContext(effect, inArgs);
         if (strcmp(action, kOfxActionCreateInstance) == 0) {
-            gVisSig.clear();   // a new instance: the Inspector must be arranged again
+            overlayClearInstance(effect);
             return kOfxStatOK;
         }
-        if (strcmp(action, kOfxActionDestroyInstance) == 0)
+        if (strcmp(action, kOfxActionDestroyInstance) == 0) {
+            overlayClearInstance(effect);
             return kOfxStatOK;
+        }
         if (strcmp(action, kOfxImageEffectActionRender) == 0)
             return render(effect, inArgs);
         if (strcmp(action, kOfxActionInstanceChanged) == 0)

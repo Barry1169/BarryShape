@@ -3,15 +3,16 @@
 #
 # Usage (from the workspace root CMakeLists or a standalone plugin):
 #   include("<workspace>/Shared/cmake/BarryOpenFXSDK.cmake")
-#   barry_find_openfx_sdk(<candidate-dir> [<candidate-dir> ...])
+#   barry_find_openfx_sdk()
 #
-# Sets the OFX_SDK_DIR cache variable to a folder containing
-# include/ofxImageEffect.h. Search order:
-#   1. an already-valid OFX_SDK_DIR (-DOFX_SDK_DIR=... on the command line)
-#   2. the OFX_SDK_DIR environment variable
-#   3. each candidate directory passed to the function, in order
-# Fails with instructions when no SDK is found. The SDK itself is third-party
-# and is never committed to this repo (see OpenFX/README.md).
+# Sets OFX_SDK_DIR to one external SDK checkout containing
+# include/ofxImageEffect.h. Resolution order:
+#   1. a valid OFX_SDK_DIR cache value (-DOFX_SDK_DIR=...)
+#   2. a valid OFX_SDK_DIR environment variable
+#   3. C:/OpenFX/SDK on Windows
+#
+# There is deliberately no repository-local SDK copy and no legacy fallback.
+# The SDK is third-party and is never committed to this repo.
 function(barry_find_openfx_sdk)
   if(DEFINED OFX_SDK_DIR AND NOT OFX_SDK_DIR STREQUAL "")
     if(EXISTS "${OFX_SDK_DIR}/include/ofxImageEffect.h")
@@ -19,8 +20,8 @@ function(barry_find_openfx_sdk)
     endif()
     message(FATAL_ERROR
       "OpenFX SDK headers not found in OFX_SDK_DIR='${OFX_SDK_DIR}'.\n"
-      "Point it at an SDK checkout:  cmake -DOFX_SDK_DIR=<path-to-openfx> ...\n"
-      "or place the SDK in OpenFX/SDK (see OpenFX/README.md).")
+      "Use C:/OpenFX/SDK on Windows or override it with "
+      "-DOFX_SDK_DIR=<path-to-openfx>.")
   endif()
 
   if(DEFINED ENV{OFX_SDK_DIR} AND NOT "$ENV{OFX_SDK_DIR}" STREQUAL "")
@@ -28,21 +29,21 @@ function(barry_find_openfx_sdk)
       set(OFX_SDK_DIR "$ENV{OFX_SDK_DIR}" CACHE PATH "Path to the OpenFX SDK" FORCE)
       return()
     endif()
+    message(FATAL_ERROR
+      "The OFX_SDK_DIR environment variable points to an invalid SDK: "
+      "'$ENV{OFX_SDK_DIR}'. Expected include/ofxImageEffect.h.")
   endif()
 
-  foreach(candidate IN LISTS ARGV)
-    if(EXISTS "${candidate}/include/ofxImageEffect.h")
-      get_filename_component(candidate_abs "${candidate}" ABSOLUTE)
-      set(OFX_SDK_DIR "${candidate_abs}" CACHE PATH "Path to the OpenFX SDK" FORCE)
+  if(WIN32)
+    set(_barry_default_sdk "C:/OpenFX/SDK")
+    if(EXISTS "${_barry_default_sdk}/include/ofxImageEffect.h")
+      set(OFX_SDK_DIR "${_barry_default_sdk}" CACHE PATH "Path to the OpenFX SDK" FORCE)
       return()
     endif()
-  endforeach()
+  endif()
 
   message(FATAL_ERROR
-    "OpenFX SDK not found. Looked in:\n"
-    "  -DOFX_SDK_DIR / \$OFX_SDK_DIR and the candidate folders passed by the caller.\n"
-    "Fix one of:\n"
-    "  git clone https://github.com/AcademySoftwareFoundation/openfx.git OpenFX/SDK\n"
-    "  cmake -DOFX_SDK_DIR=<path-to-your-openfx-download> ...\n"
-    "See OpenFX/README.md and the root README.md.")
+    "OpenFX SDK not found. Expected include/ofxImageEffect.h in "
+    "C:/OpenFX/SDK on Windows, or set OFX_SDK_DIR / -DOFX_SDK_DIR=<path>.\n"
+    "The SDK is external and is not copied into this repository.")
 endfunction()

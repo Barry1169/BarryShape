@@ -4,7 +4,7 @@ An editable, keyframeable polygon shape layer for **DaVinci Resolve**,
 built as an OpenFX (OFX) image-effect plugin. Drop it on a clip and you get
 a shape (triangle by default) with fill/gradient, stroke, corner radius,
 feather, transform, per-corner radii, presets (triangle, rectangle, circle,
-star, heart, arrow) and shape-keyframe morphing.
+star, arrow) and shape-keyframe morphing.
 
 This folder (`Plugins/BarryShape/`) is one plugin inside the
 **DaVinciPlugins** workspace. It builds both as part of the workspace
@@ -14,22 +14,28 @@ This folder (`Plugins/BarryShape/`) is one plugin inside the
 
 You need:
 
-- **CMake** 3.15+
-- A C++ compiler — on Windows, **Visual Studio 2022** with
+- **CMake 4.2+** for the Visual Studio 18 2026 generator (older CMake
+  versions cannot generate that project)
+- A C++ compiler — on Windows, **Visual Studio 2026** with
   "Desktop development with C++" (x64)
-- The shared **OpenFX SDK**. In the workspace it lives in
-  `<workspace>/OpenFX/SDK/` (see `<workspace>/OpenFX/README.md`), or point
-  CMake at your existing download with `-DOFX_SDK_DIR=<path>` /
-  the `OFX_SDK_DIR` environment variable. A legacy `openfx` folder next to
-  the workspace/plugin folder is also still found automatically.
+- The shared external **OpenFX SDK**. On Windows its default location is
+  `C:\OpenFX\SDK`; override it with `-DOFX_SDK_DIR=<path>` or the
+  `OFX_SDK_DIR` environment variable. It is not stored in this repository
+  (see `<workspace>/OpenFX/README.md`).
 
-Workspace build (from the workspace root, builds BarryShape):
+Windows VS2026 build (from the workspace root):
 
 ```
-cmake -S . -B build -A x64        # Windows/MSVC; drop -A x64 elsewhere
+set OFX_SDK_DIR=C:\OpenFX\SDK
+set BARRY_CMAKE_GENERATOR=Visual Studio 18 2026
+cmake -S Plugins/BarryShape -B build -G "%BARRY_CMAKE_GENERATOR%" -A x64 -DOFX_SDK_DIR="%OFX_SDK_DIR%"
 cmake --build build --config Release
-ctest --test-dir build            # standalone maths tests (no Resolve needed)
+ctest --test-dir build -C Release --output-on-failure
 ```
+
+`build-install.bat` in this folder uses those settings by default, runs the
+standalone tests, stages the bundle, and installs it. Set
+`BARRY_CMAKE_GENERATOR` to override the generator for another toolchain.
 
 Standalone build (only this plugin, from anywhere):
 
@@ -77,12 +83,71 @@ will not appear until you quit and relaunch it.
 
 1. In Resolve's **Effects** library open **OFX > BarryOFXPlugin** and drag
    **BarryShape** onto a clip (or use it as a node effect in Fusion).
-2. A green triangle appears. Pick another preset in the **Shape** dropdown,
-   or switch it to **Custom** and click in the viewer to add points
-   (click a point and drag to move it; Alt-click a point to delete it —
-   Windows; in Resolve, edit the raw points under **Points (advanced)**).
-3. Adjust Fill/Stroke/Corner radius/Transform in the Inspector.
+2. A green triangle appears. Pick another preset in the **Shape** dropdown.
+   **Shape geometry** contains the existing Width, Height, Scale, and Rotation
+   parameters for every preset; Circle/Star retain their Corner radius
+   controls, and **Custom** also exposes the existing point controls.
+3. Use the viewer's **Figma-style transform controls**:
+   - Click a shape to select it; drag inside it (or its center handle) to move it.
+     Hold **Shift** to constrain movement to the dominant screen axis.
+   - Drag a corner or side handle to resize. **Shift** or **Lock proportions**
+     keeps a corner resize proportional.
+   - Drag the rotation handle to rotate around the shape's bounding-box center.
+     Hold **Shift** to snap to 15-degree increments.
+   - The viewer includes three controls in one row at the viewer’s lower-left:
+     **RESIZE**, **ADD PT**, and **GUIDES**. CROP is no longer a visible toolbar
+     or Inspector control. Its legacy parameters remain stored so existing
+     projects still open with their saved values.
+     **ADD PT** shows a yellow hover marker at the exact edge point that will be
+     inserted. **LOCK proportions** and **Show button names** remain Inspector
+     options. The panel keeps a constant screen size and stable position while
+     the viewer zooms or pans; drawing and pointer hit-testing use the same
+     rectangles. It uses the same V1 OpenGL overlay path as BarryBgRemover and
+     has an opaque dark background. Controller size/opacity adjust its
+     appearance, and **Show button names** switches between full names and
+     compact labels. The legacy position value remains readable for saved-project
+     compatibility but is ignored; the toolbar is always viewer-fixed when a
+     compatible GL viewport is available (otherwise it uses the image-corner
+     fallback).
+
+   Resize updates Width/Height and Rotation through the same parameters as the
+   Inspector, preserving existing keys and saved settings. **Add-point mode**
+   enables the advanced vertex tools plus edge insertion. A tap of **Shift**
+   toggles **ADD PT** without enabling it for an ordinary drag or click. If
+   Shift is held for a click or drag, the tap is consumed so existing Shift
+   modifiers retain their behaviour. Existing points recolour on hover. Dragging
+   a point snaps to the display pixel grid and to the exact horizontal or
+   vertical guide of a neighbouring point when the cursor is within eight screen
+   pixels of it. **Alt+click** deletes an existing point; the other Alt editing
+   controls are unchanged. For the legacy append-a-point action, use
+   **Shift+click empty canvas** while Add Point is enabled; a plain
+   empty-canvas click no longer changes the polygon. Existing projects keep
+   their saved mode values.
+4. Adjust Fill/Stroke/Corner radius/Transform in the Inspector.
    Keyframe the Shape dropdown (Auto Key on) to morph between presets.
+
+## Windows build with an external OpenFX SDK
+
+From an **x64 Native Tools Command Prompt for VS 2022**, these commands use
+`D:\DavinciWorkspace\BarryStroke\DaVinciPlugins` as the workspace and
+`C:\OpenFX\SDK` as the SDK checkout:
+
+```bat
+set "WORKSPACE=D:\DavinciWorkspace\BarryStroke\DaVinciPlugins"
+set "OFX_SDK_DIR=C:\OpenFX\SDK"
+set "BARRY_CMAKE_GENERATOR=Visual Studio 17 2022"
+cd /d "%WORKSPACE%\Plugins\BarryShape"
+dir "%OFX_SDK_DIR%\include\ofxImageEffect.h"
+build-install.bat
+```
+
+Do not run the installer if the `dir` command cannot find that header. The
+standalone script configures an x64 Release build, runs the tests, stages the
+bundle, and installs it under `%CommonProgramFiles%\OFX\Plugins` (normally
+`C:\Program Files\Common Files\OFX\Plugins`). Restart DaVinci Resolve after
+installation. If you use Visual Studio 2026 instead, leave
+`BARRY_CMAKE_GENERATOR` unset and use CMake 4.2 or newer, as required by that
+script.
 
 ## Troubleshooting
 
@@ -103,14 +168,16 @@ will not appear until you quit and relaunch it.
 
 - A new effect shows a triangle — if you cleared the shape, re-pick one in
   the Shape dropdown.
-- Turn on the debug log to see what the host reports: set `OFX_DEBUG_LOG`
-  to `1` in `src/Host.cpp`, rebuild/reinstall, restart Resolve, then look
-  for `BarryShape.log` in your `%TEMP%` folder.
+- UI and host diagnostic logging is enabled by default. Rebuild/reinstall,
+  restart Resolve, reproduce the viewer issue, then look for `BarryShape.log`
+  in your `%TEMP%` folder. Entries prefixed `ui:` cover selection, drawing,
+  viewport anchoring, and toolbar hit-testing. Set `OFX_DEBUG_LOG` to `0` in
+  `src/Host.cpp` and rebuild to disable file output.
 
 **Build errors**
 
-- *"OpenFX SDK not found"* — put the SDK in `<workspace>/OpenFX/SDK/` or
-  pass `-DOFX_SDK_DIR=<path>` (see `<workspace>/OpenFX/README.md`).
+- *"OpenFX SDK not found"* — use the external `C:\OpenFX\SDK` checkout on
+  Windows, or pass `-DOFX_SDK_DIR=<path>` (see `<workspace>/OpenFX/README.md`).
 - *"must be built as 64-bit"* — reconfigure with `-A x64` (Windows).
 
 ## Layout (relative to this folder)

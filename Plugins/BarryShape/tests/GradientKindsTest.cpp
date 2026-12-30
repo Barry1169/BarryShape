@@ -1,7 +1,7 @@
 // GradientKindsTest.cpp
 // Standalone check of the radial, angular and diamond gradients in Gradient.h. No OpenFX, no Resolve.
 // Compile in the x64 Native Tools prompt:
-//   cd /d D:\DavinciCoding\OpenfxProject\MyFirstPlugin\tests
+//   cd /d Plugins\BarryShape\tests
 //   cl /EHsc /std:c++17 GradientKindsTest.cpp /Fe:GradientKindsTest.exe
 #include <cstdio>
 #include <cmath>

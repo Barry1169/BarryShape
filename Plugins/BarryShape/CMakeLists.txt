@@ -13,6 +13,15 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# The standalone Windows installer uses this for the VS2026 generator. Keep
+# the option opt-in so existing non-VS2026 builds are not unnecessarily broken.
+option(BARRY_REQUIRE_CMAKE_4_2 "Require CMake 4.2+ for Visual Studio 18 2026" OFF)
+if(BARRY_REQUIRE_CMAKE_4_2 AND CMAKE_VERSION VERSION_LESS 4.2)
+  message(FATAL_ERROR
+    "BarryShape's Visual Studio 18 2026 generator requires CMake 4.2 or newer.\n"
+    "Install CMake 4.2+ and rerun build-install.bat.")
+endif()
+
 # ---------------------------------------------------------------------------
 # Standalone maths tests (no OpenFX SDK needed). Run with: ctest --test-dir build
 # Target/test names are prefixed with the plugin name: CMake target names
@@ -35,9 +44,8 @@ endif()
 # ---------------------------------------------------------------------------
 # Shared OpenFX SDK lookup (see Shared/cmake/BarryOpenFXSDK.cmake).
 # In a workspace build the root CMakeLists has already included the helper
-# and resolved OFX_SDK_DIR. Standalone, resolve it here, trying:
-#   -DOFX_SDK_DIR / $OFX_SDK_DIR, <workspace>/OpenFX/SDK, legacy ../openfx
-# next to this plugin folder, and ../../../openfx next to the workspace.
+# and resolved OFX_SDK_DIR. Standalone, resolve the same single external SDK:
+#   -DOFX_SDK_DIR / $OFX_SDK_DIR, then C:/OpenFX/SDK on Windows.
 # ---------------------------------------------------------------------------
 if(NOT COMMAND barry_find_openfx_sdk)
   set(_barry_sdk_helper "${CMAKE_CURRENT_SOURCE_DIR}/../../Shared/cmake/BarryOpenFXSDK.cmake")
@@ -45,15 +53,12 @@ if(NOT COMMAND barry_find_openfx_sdk)
     message(FATAL_ERROR
       "Shared/cmake/BarryOpenFXSDK.cmake not found relative to this plugin.\n"
       "Build from the workspace root, or standalone within the DaVinciPlugins\n"
-      "workspace (Plugins/BarryShape next to Shared/ and OpenFX/).")
+      "workspace. The OpenFX SDK must be external to this repository.")
   endif()
   include("${_barry_sdk_helper}")
   unset(_barry_sdk_helper)
 endif()
-barry_find_openfx_sdk(
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../OpenFX/SDK"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../openfx"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../../openfx")
+barry_find_openfx_sdk()
 
 # ---------------------------------------------------------------------------
 # The plugin target + .ofx.bundle staging, via the shared helper
@@ -68,7 +73,7 @@ if(NOT COMMAND barry_add_plugin)
     message(FATAL_ERROR
       "Shared/cmake/BarryPlugin.cmake not found relative to this plugin.\n"
       "Build from the workspace root, or standalone within the DaVinciPlugins\n"
-      "workspace (Plugins/BarryShape next to Shared/ and OpenFX/).")
+      "workspace. The OpenFX SDK must be external to this repository.")
   endif()
   include("${_barry_plugin_helper}")
   unset(_barry_plugin_helper)
@@ -87,3 +92,9 @@ barry_add_plugin(BarryShape
     src/ParamDefs.cpp
     src/Render.cpp
 )
+
+# The OpenGL backend is loaded dynamically; Unix hosts still need libdl for
+# dlopen/dlsym on older toolchains. Windows uses opengl32.dll directly.
+if(NOT WIN32)
+  target_link_libraries(BarryShape PRIVATE ${CMAKE_DL_LIBS})
+endif()

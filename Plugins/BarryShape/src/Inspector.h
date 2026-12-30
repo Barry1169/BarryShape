@@ -9,15 +9,18 @@
 // DescribeInContext: clips and all parameters, in Inspector order.
 OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs);
 
-// What the Inspector was last arranged for. Empty = arrange it again at the next chance.
-extern std::string gVisSig;
+// Show or hide every conditional parameter, from the current values at `time`.
+// slots = the point slots that are in the outline (decides which corner radius
+// sliders show). The default time is useful to non-overlay callers.
+void applyVisibility(OfxParamSetHandle paramSet, const std::vector<int> &slots, double time = 0.0);
 
-// Show or hide every conditional parameter, from the current checkbox / dropdown values.
-// slots = the point slots that are in the outline (decides which corner radius sliders show).
-void applyVisibility(OfxParamSetHandle paramSet, const std::vector<int> &slots);
+// Called from the overlay on every Draw and PenDown. The signature cache is
+// per effect instance: two BarryShape nodes must not hide each other's UI.
+void syncVisibility(OfxParamSetHandle paramSet, const void *instKey,
+                    const std::vector<int> &slots, double time = 0.0);
 
-// Called from the overlay on every Draw and PenDown. Touches the Inspector only when something changed.
-void syncVisibility(OfxParamSetHandle paramSet, const void *instKey, const std::vector<int> &slots);
+// Forget a destroyed instance's cache entry.
+void clearVisibility(const void *instKey);
 
 // Open or close a folder while the plugin runs.
 void setGroupOpen(OfxParamSetHandle paramSet, const char *name, bool open);

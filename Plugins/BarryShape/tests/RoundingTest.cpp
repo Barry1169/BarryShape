@@ -56,8 +56,12 @@ int main()
     for (const Pt &p : r) nearestToCorner = std::min(nearestToCorner, dist(p, Pt{0,0}));
     check("corner itself is cut off", nearestToCorner > 1.0);
     bool touchesEdges = false;   // the straight bottom edge survives between the arcs
-    for (const Pt &p : r)
-        if (p.y == 0.0 && p.x > 0.0 && p.x < 100.0) touchesEdges = true;
+    for (const Pt &p : r) {
+        // Arc endpoints are calculated with sin/cos. Allow a few floating-point
+        // ulps instead of requiring an exact zero on different compilers.
+        if (std::fabs(p.y) <= 1e-9 && p.x > 1e-9 && p.x < 100.0 - 1e-9)
+            touchesEdges = true;
+    }
     check("touch points stay on the bottom edge", touchesEdges);
 
     // Oversized radius is clamped to half an edge, never NaN / outside the box.

@@ -3,7 +3,7 @@
 // from the Shape dropdown with Auto Key on. No OpenFX types.
 //
 // The list is stored as text, "time:shape;time:shape;", sorted by time.
-// shape is the number the Shape dropdown has (0 = Custom, 1 = Triangle ... 6 = Arrow).
+// shape is the number the Shape dropdown has (0 = Custom, 1 = Triangle ... 5 = Arrow).
 #pragma once
 #include <vector>
 #include <string>

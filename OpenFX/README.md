@@ -1,33 +1,31 @@
-# OpenFX SDK (shared, not committed)
+# OpenFX SDK
 
-All plugins in this workspace share one OpenFX SDK checkout. The SDK is
-third-party and is **not committed to this repo** (see `.gitignore`); only
-the placeholder `SDK/.gitkeep` is tracked.
+The OpenFX SDK is an **external checkout shared by all plugins**. It is not
+stored in this repository, and there is no repository-local SDK copy or legacy
+fallback folder.
 
-Place the SDK in **one** of these ways (CMake tries them in this order):
+On Windows, the default location is:
 
-1. This folder, as `OpenFX/SDK/` — unpack/clone your existing download so
-   that `OpenFX/SDK/include/ofxImageEffect.h` exists:
+```text
+C:\OpenFX\SDK
+```
 
-   ```
-   git clone https://github.com/AcademySoftwareFoundation/openfx.git OpenFX/SDK
-   ```
+The required header must exist at:
 
-   (If you already have the SDK downloaded elsewhere, just copy/symlink it
-   here — final layout:
+```text
+C:\OpenFX\SDK\include\ofxImageEffect.h
+```
 
-   ```
-   OpenFX/
-   └── SDK/
-       ├── include/     ofxImageEffect.h, ofxParam.h, ...
-       └── Support/     (from the SDK checkout, if you unpacked the full tree)
-   ```
+To use a different checkout, set `OFX_SDK_DIR` in the environment or pass it to
+CMake:
 
-2. Point CMake at your existing download:
+```bat
+set "OFX_SDK_DIR=C:\OpenFX\SDK"
+```
 
-   ```
-   cmake -S . -B build -A x64 -DOFX_SDK_DIR=<path-to-your-openfx>
-   ```
+```sh
+cmake -S . -B build -DOFX_SDK_DIR=/path/to/openfx
+```
 
-3. Legacy layout: an `openfx` folder next to this workspace folder
-   (`<workspace>/../openfx`) — still recognised automatically.
+Both the root and standalone plugin builds use the same lookup in
+`Shared/cmake/BarryOpenFXSDK.cmake`.

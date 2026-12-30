@@ -2,13 +2,13 @@
 setlocal EnableDelayedExpansion
 rem BarryShape standalone: configure (if needed), build Release, stage the
 rem .ofx.bundle and install it into the OFX Plugins folder. Every path is
-rem derived from this script's own folder, so it works both standalone
-rem (Plugins\BarryShape\build-install.bat) and as copied to the workspace
-rem root (build-install.bat, which builds all enabled plugins).
+rem derived from this script's own folder. This standalone script builds and
+rem installs BarryShape only; the workspace root script handles all plugins.
 rem Optional env vars:
-rem   OFX_SDK_DIR       path to the OpenFX SDK (default: workspace OpenFX\SDK,
-rem                     then a legacy ..\openfx folder; see OpenFX\README.md)
+rem   OFX_SDK_DIR       path to the OpenFX SDK (default: C:\OpenFX\SDK)
+rem                     override with the OFX_SDK_DIR environment variable
 rem   OFX_PLUGIN_DIR    install parent folder (default: %CommonProgramFiles%\OFX\Plugins)
+rem   BARRY_CMAKE_GENERATOR  CMake generator (default: Visual Studio 18 2026)
 
 set "PROJ=%~dp0"
 rem Remove trailing backslash: a quoted path ending in \ escapes
@@ -19,8 +19,13 @@ set "BUNDLE_SRC=%BUNDLE_ROOT%\BarryShape.ofx.bundle"
 
 if not defined OFX_PLUGIN_DIR set "OFX_PLUGIN_DIR=%CommonProgramFiles%\OFX\Plugins"
 
-set "SDK_ARG="
-if defined OFX_SDK_DIR set "SDK_ARG=-DOFX_SDK_DIR=%OFX_SDK_DIR%"
+if not defined OFX_SDK_DIR set "OFX_SDK_DIR=C:\OpenFX\SDK"
+set "SDK_ARG=-DOFX_SDK_DIR=%OFX_SDK_DIR%"
+if not defined BARRY_CMAKE_GENERATOR set "BARRY_CMAKE_GENERATOR=Visual Studio 18 2026"
+set "ARCH_ARG="
+if "%BARRY_CMAKE_GENERATOR:~0,13%"=="Visual Studio" set "ARCH_ARG=-A x64"
+set "REQUIRE_CMAKE_ARG="
+if "%BARRY_CMAKE_GENERATOR%"=="Visual Studio 18 2026" set "REQUIRE_CMAKE_ARG=-DBARRY_REQUIRE_CMAKE_4_2=ON"
 
 echo [1/5] Configuring...
 rem Always configure (it is fast): with a cached build folder, configure
@@ -28,19 +33,28 @@ rem would otherwise re-run inside `cmake --build`, and with the VS
 rem generator that failure does not always reach this script's
 rem errorlevel - the build then looks successful and a stale bundle
 rem gets installed. Configuring here makes failures stop the script.
+if exist "%PROJ%\build\CMakeCache.txt" (
+    findstr /c:"CMAKE_GENERATOR:INTERNAL=%BARRY_CMAKE_GENERATOR%" "%PROJ%\build\CMakeCache.txt" >nul
+    if errorlevel 1 (
+        echo ERROR: the cached build uses a different generator. Delete "%PROJ%\build" and rerun.
+        goto fail
+    )
+)
 if not exist "%PROJ%\build\CMakeCache.txt" (
-    cmake -S "%PROJ%" -B "%PROJ%\build" -A x64 %SDK_ARG%
+    cmake -S "%PROJ%" -B "%PROJ%\build" -G "%BARRY_CMAKE_GENERATOR%" %ARCH_ARG% "%SDK_ARG%" -DBARRYSHAPE_BUILD_TESTS=ON %REQUIRE_CMAKE_ARG%
 ) else (
-    cmake -S "%PROJ%" -B "%PROJ%\build" %SDK_ARG%
+    cmake -S "%PROJ%" -B "%PROJ%\build" "%SDK_ARG%" -DBARRYSHAPE_BUILD_TESTS=ON %REQUIRE_CMAKE_ARG%
 )
 if errorlevel 1 goto fail
 
-echo [2/5] Building Release...
+echo [2/5] Building Release and running standalone tests...
 rem Remove the staged bundle binary first: after a successful build
 rem it must be restaged by this build (CMake POST_BUILD or step 3
 rem below), never silently reused from an older build.
 if exist "%BUNDLE_SRC%\Contents\Win64\BarryShape.ofx" del "%BUNDLE_SRC%\Contents\Win64\BarryShape.ofx"
 cmake --build "%PROJ%\build" --config Release
+if errorlevel 1 goto fail
+ctest --test-dir "%PROJ%\build" -C Release --output-on-failure
 if errorlevel 1 goto fail
 
 echo [3/5] Staging into the bundle...
@@ -64,23 +78,18 @@ if not exist "%BUNDLE_SRC%\Contents\Win64\BarryShape.ofx" (
         goto fail
     )
 )
+if not exist "%BUNDLE_SRC%\Contents\Info.plist" (
+    echo ERROR: Info.plist missing from "%BUNDLE_SRC%".
+    goto fail
+)
 
 echo [4/5] Installing into "%OFX_PLUGIN_DIR%"...
 if not exist "%OFX_PLUGIN_DIR%" mkdir "%OFX_PLUGIN_DIR%"
 if errorlevel 1 goto fail
-rem Install every staged bundle (standalone build: just BarryShape;
-rem workspace build: every enabled plugin).
-set "INSTALLED="
-for /d %%D in ("%BUNDLE_ROOT%\*.ofx.bundle") do (
-    echo     %%~nxD
-    xcopy /E /I /Y "%%D" "%OFX_PLUGIN_DIR%\%%~nxD" >nul
-    if errorlevel 1 goto fail
-    set "INSTALLED=1"
-)
-if not defined INSTALLED (
-    echo ERROR: no .ofx.bundle found under "%BUNDLE_ROOT%".
-    goto fail
-)
+rem This standalone script installs BarryShape only, never another plugin.
+echo     BarryShape.ofx.bundle
+xcopy /E /I /Y "%BUNDLE_SRC%" "%OFX_PLUGIN_DIR%\BarryShape.ofx.bundle" >nul
+if errorlevel 1 goto fail
 
 echo [5/5] Clearing the old debug log...
 if exist "%TEMP%\BarryShape.log" del "%TEMP%\BarryShape.log"

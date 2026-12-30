@@ -23,6 +23,9 @@ void readCornerMultipliers(OfxParamSetHandle paramSet, double time,
 
 // Set the Shape dropdown back to Custom (call inside an edit group when the user changes the shape by hand).
 void setShapeKindCustom(OfxParamSetHandle paramSet);
+// Time-aware variant for canvas edits. If Shape already has keys, Custom is
+// written at `time`; otherwise it remains a constant as before.
+void setShapeKindCustomAtTime(OfxParamSetHandle paramSet, double time);
 
 // Remove every keyframe of one parameter.
 void clearParamKeys(OfxParamHandle ph);
@@ -31,10 +34,12 @@ void clearParamKeys(OfxParamHandle ph);
 void writeSlotPoint(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs,
                     int slot, const OfxPointD &p, const char *newOrder = nullptr);
 
-// Write only the "order" string (delete a point, clear the shape).
-void writeOrderOnly(OfxImageEffectHandle effect, const char *newOrder);
+// Write only the "order" string (delete a point, clear the shape). When
+// inArgs is supplied, Shape Custom is written at that action's time.
+void writeOrderOnly(OfxImageEffectHandle effect, const char *newOrder,
+                    OfxPropertySetHandle inArgs = nullptr);
 
-// kind: 0 = Triangle, 1 = Rectangle, 2 = Circle, 3 = Star, 4 = Heart, 5 = Arrow (see ShapeTemplates.h).
+// kind: 0 = Triangle, 1 = Rectangle, 2 = Circle, 3 = Star, 4 = Arrow (see ShapeTemplates.h).
 void applyShapeTemplate(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs, int kind);
 
 // Copy the current Corner radius into all 16 per-corner sliders.
