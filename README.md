@@ -19,9 +19,7 @@ DaVinciPlugins/
 |   |   +-- README.md
 |
 +-- Shared/
-|   +-- include/                 shared headers (empty for now)
-|   +-- src/                     shared sources (empty for now)
-|   +-- cmake/BarryOpenFXSDK.cmake   shared SDK lookup
+|   +-- cmake/                       shared CMake helpers
 |   +-- README.md
 |
 +-- build/                       generated (git-ignored)
@@ -38,20 +36,20 @@ DaVinciPlugins/
 - **Visual Studio 2022** with "Desktop development with C++" (x64), and
   **CMake** 3.15+ (on Windows, use the "x64 Native Tools Command Prompt
   for VS 2022", or pass `-G "Visual Studio 17 2022" -A x64`).
-- **OpenFX SDK** — one external checkout shared by all plugins. On Windows
-  the default is `C:\OpenFX\SDK`; override it with `-DOFX_SDK_DIR=<path>` or
-  the `OFX_SDK_DIR` environment variable. The SDK is not stored in this
-  repository. See `OpenFX/README.md`.
+- **OpenFX SDK** — set `OFX_SDK_DIR` to your SDK checkout. For this Windows
+  layout, use `D:\DavinciWorkspace\openfx` with
+  `include\ofxImageEffect.h`. The SDK is not stored in this repository.
 
 ## Build (Visual Studio 2022)
 
 From the workspace root, in an x64 Native Tools prompt (or any prompt with
 `cmake` in PATH):
 
-```
+```bat
+set "OFX_SDK_DIR=D:\DavinciWorkspace\openfx"
 cmake -S . -B build -A x64
 cmake --build build --config Release
-ctest --test-dir build --config Release
+ctest --test-dir build -C Release --output-on-failure
 ```
 
 This generates a Visual Studio solution in `build/` (`DaVinciPlugins.sln`)
@@ -65,21 +63,15 @@ build/bundle/BarryShape.ofx.bundle/
 
 ## Install in DaVinci Resolve
 
-Windows, one click from the workspace root:
+From the repository root in the same x64 prompt:
 
-```
+```bat
+set "OFX_SDK_DIR=D:\DavinciWorkspace\openfx"
 build-install.bat
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-It configures if needed, builds Release, and copies
-`build\bundle\BarryShape.ofx.bundle` to
-`%CommonProgramFiles%\OFX\Plugins\` (`C:\Program Files\Common Files\OFX\Plugins\`).
-Then **restart DaVinci Resolve** (OFX plugins are scanned at startup only)
-and find **BarryShape** under Effects > OFX > BarryOFXPlugin.
-
-Or copy the bundle manually into your host's OFX Plugins folder
-(Resolve/Windows as above; macOS `/Library/OFX/Plugins/`;
-Linux `/usr/OFX/Plugins/`). Details: `Plugins/BarryShape/README.md`.
+Restart Resolve, then open **Effects → OFX → BarryOFXPlugin**.
 
 ## Building one plugin standalone
 
@@ -131,8 +123,6 @@ shared OpenFX SDK, `Shared/cmake/` helpers (`barry_find_openfx_sdk`,
   `CMakeLists.txt` files stay short and cannot drift apart. The root
   `build-install.bat` installs every staged bundle in `build/bundle/`,
   so enabling a new plugin needs no script change.
-- No code lives in `Shared/include`/`Shared/src` yet — extract shared code
-  there only when a second plugin needs it (see `Shared/README.md`).
 - In a workspace build, one broken plugin fails the overall build step;
   build just one target (`cmake --build build --target BarryShape`),
   drop it from `BARRY_ENABLED_PLUGINS`, or use its standalone build.

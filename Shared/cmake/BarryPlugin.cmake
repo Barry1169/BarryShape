@@ -19,7 +19,7 @@
 #
 # The function creates:
 #   - a MODULE target <PluginName> producing <PluginName>.ofx
-#     (64-bit only, static MSVC runtime, links BarryShared if present)
+#     (64-bit only, static MSVC runtime)
 #   - <build>/bundle/<PluginName>.ofx.bundle/Contents/Info.plist
 #   - <build>/bundle/<PluginName>.ofx.bundle/Contents/<Win64|MacOS|Linux>/<PluginName>.ofx
 include_guard(GLOBAL)
@@ -46,9 +46,6 @@ function(barry_add_plugin plugin_name)
 
   add_library(${plugin_name} MODULE ${BARRY_PLUGIN_SOURCES})
   target_include_directories(${plugin_name} PRIVATE "${OFX_SDK_DIR}/include")
-  if(TARGET BarryShared)
-    target_link_libraries(${plugin_name} PRIVATE BarryShared)
-  endif()
   set_target_properties(${plugin_name} PROPERTIES PREFIX "" SUFFIX ".ofx")
 
   # Static C++ runtime so the .ofx does not depend on VCRUNTIME140*.dll.

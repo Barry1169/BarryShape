@@ -15,19 +15,11 @@ set(BARRY_ENABLED_PLUGINS "BarryShape" CACHE STRING
     "Semicolon-separated plugins under Plugins/ to build")
 
 # Shared OpenFX SDK: one external checkout, never committed to this repo.
-# Windows defaults to C:/OpenFX/SDK; override with OFX_SDK_DIR if needed.
+# Windows defaults to D:/DavinciWorkspace/openfx; override with OFX_SDK_DIR if needed.
 include("${CMAKE_CURRENT_SOURCE_DIR}/Shared/cmake/BarryOpenFXSDK.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/Shared/cmake/BarryPlugin.cmake")
 barry_find_openfx_sdk()
 message(STATUS "Using OpenFX SDK: ${OFX_SDK_DIR}")
-
-# Shared code for future plugins (currently empty on purpose: no working
-# BarryShape code was moved here just for the folder structure). Plugins may
-# link this interface target to get the Shared/include search path.
-add_library(BarryShared INTERFACE)
-target_include_directories(BarryShared INTERFACE
-  "${CMAKE_CURRENT_SOURCE_DIR}/Shared/include")
-target_compile_features(BarryShared INTERFACE cxx_std_17)
 
 enable_testing()
 

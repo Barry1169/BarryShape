@@ -7,20 +7,20 @@ fallback folder.
 On Windows, the default location is:
 
 ```text
-C:\OpenFX\SDK
+D:\DavinciWorkspace\openfx
 ```
 
 The required header must exist at:
 
 ```text
-C:\OpenFX\SDK\include\ofxImageEffect.h
+D:\DavinciWorkspace\openfx\include\ofxImageEffect.h
 ```
 
 To use a different checkout, set `OFX_SDK_DIR` in the environment or pass it to
 CMake:
 
 ```bat
-set "OFX_SDK_DIR=C:\OpenFX\SDK"
+set "OFX_SDK_DIR=D:\DavinciWorkspace\openfx"
 ```
 
 ```sh
