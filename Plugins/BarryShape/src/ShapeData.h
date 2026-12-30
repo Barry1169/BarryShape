@@ -39,7 +39,7 @@ void writeSlotPoint(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs,
 void writeOrderOnly(OfxImageEffectHandle effect, const char *newOrder,
                     OfxPropertySetHandle inArgs = nullptr);
 
-// kind: 0 = Triangle, 1 = Rectangle, 2 = Circle, 3 = Star, 4 = Heart, 5 = Arrow (see ShapeTemplates.h).
+// kind: 0 = Triangle, 1 = Rectangle, 2 = Circle, 3 = Star, 4 = Arrow (see ShapeTemplates.h).
 void applyShapeTemplate(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs, int kind);
 
 // Copy the current Corner radius into all 16 per-corner sliders.

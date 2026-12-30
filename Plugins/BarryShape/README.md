@@ -4,7 +4,7 @@ An editable, keyframeable polygon shape layer for **DaVinci Resolve**,
 built as an OpenFX (OFX) image-effect plugin. Drop it on a clip and you get
 a shape (triangle by default) with fill/gradient, stroke, corner radius,
 feather, transform, per-corner radii, presets (triangle, rectangle, circle,
-star, heart, arrow) and shape-keyframe morphing.
+star, arrow) and shape-keyframe morphing.
 
 This folder (`Plugins/BarryShape/`) is one plugin inside the
 **DaVinciPlugins** workspace. It builds both as part of the workspace
@@ -18,16 +18,15 @@ You need:
   versions cannot generate that project)
 - A C++ compiler — on Windows, **Visual Studio 2026** with
   "Desktop development with C++" (x64)
-- The shared **OpenFX SDK**. In the workspace it lives in
-  `<workspace>/OpenFX/SDK/` (see `<workspace>/OpenFX/README.md`), or point
-  CMake at your existing download with `-DOFX_SDK_DIR=<path>` /
-  the `OFX_SDK_DIR` environment variable. A legacy `openfx` folder next to
-  the workspace/plugin folder is also still found automatically.
+- The shared external **OpenFX SDK**. On Windows its default location is
+  `C:\OpenFX\SDK`; override it with `-DOFX_SDK_DIR=<path>` or the
+  `OFX_SDK_DIR` environment variable. It is not stored in this repository
+  (see `<workspace>/OpenFX/README.md`).
 
 Windows VS2026 build (from the workspace root):
 
 ```
-set OFX_SDK_DIR=C:\openfx
+set OFX_SDK_DIR=C:\OpenFX\SDK
 set BARRY_CMAKE_GENERATOR=Visual Studio 18 2026
 cmake -S Plugins/BarryShape -B build -G "%BARRY_CMAKE_GENERATOR%" -A x64 -DOFX_SDK_DIR="%OFX_SDK_DIR%"
 cmake --build build --config Release
@@ -86,7 +85,7 @@ will not appear until you quit and relaunch it.
    **BarryShape** onto a clip (or use it as a node effect in Fusion).
 2. A green triangle appears. Pick another preset in the **Shape** dropdown.
    **Shape geometry** contains the existing Width, Height, Scale, and Rotation
-   parameters for every preset; Circle/Heart/Star retain their Corner radius
+   parameters for every preset; Circle/Star retain their Corner radius
    controls, and **Custom** also exposes the existing point controls.
 3. Use the viewer's **Figma-style transform controls**:
    - Click a shape to select it; drag inside it (or its center handle) to move it.
@@ -131,11 +130,11 @@ will not appear until you quit and relaunch it.
 
 From an **x64 Native Tools Command Prompt for VS 2022**, these commands use
 `D:\DavinciWorkspace\BarryStroke\DaVinciPlugins` as the workspace and
-`D:\DavinciWorkspace\openfx` as the SDK checkout:
+`C:\OpenFX\SDK` as the SDK checkout:
 
 ```bat
 set "WORKSPACE=D:\DavinciWorkspace\BarryStroke\DaVinciPlugins"
-set "OFX_SDK_DIR=D:\DavinciWorkspace\openfx"
+set "OFX_SDK_DIR=C:\OpenFX\SDK"
 set "BARRY_CMAKE_GENERATOR=Visual Studio 17 2022"
 cd /d "%WORKSPACE%\Plugins\BarryShape"
 dir "%OFX_SDK_DIR%\include\ofxImageEffect.h"
@@ -177,8 +176,8 @@ script.
 
 **Build errors**
 
-- *"OpenFX SDK not found"* — put the SDK in `<workspace>/OpenFX/SDK/` or
-  pass `-DOFX_SDK_DIR=<path>` (see `<workspace>/OpenFX/README.md`).
+- *"OpenFX SDK not found"* — use the external `C:\OpenFX\SDK` checkout on
+  Windows, or pass `-DOFX_SDK_DIR=<path>` (see `<workspace>/OpenFX/README.md`).
 - *"must be built as 64-bit"* — reconfigure with `-A x64` (Windows).
 
 ## Layout (relative to this folder)

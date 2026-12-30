@@ -1,7 +1,7 @@
 // ShapeTemplatesTest.cpp
 // Standalone check of ShapeTemplates.h. No OpenFX, no Resolve.
 // Compile in the x64 Native Tools prompt:
-//   cd /d D:\DavinciCoding\OpenfxProject\MyFirstPlugin\tests
+//   cd /d Plugins\BarryShape\tests
 //   cl /EHsc /std:c++17 ShapeTemplatesTest.cpp /Fe:ShapeTemplatesTest.exe
 #include <cstdio>
 #include <cmath>
@@ -48,9 +48,9 @@ static bool simple(const std::vector<Pt> &p)
 
 int main()
 {
-    const size_t wantCount[kTemplateCount]  = { 3, 4, 4, 10, 12, 7 };
-    const double wantRadius[kTemplateCount] = { 0, 0, 25, 0, 14, 0 };
-    const char *names[kTemplateCount] = { "triangle", "rectangle", "circle", "star", "heart", "arrow" };
+    const size_t wantCount[kTemplateCount]  = { 3, 4, 4, 10, 7 };
+    const double wantRadius[kTemplateCount] = { 0, 0, 25, 0, 0 };
+    const char *names[kTemplateCount] = { "triangle", "rectangle", "circle", "star", "arrow" };
     const double aspects[3] = { 9.0 / 16.0, 1.0, 1080.0 / 1440.0 };   // 16:9, square, 4:3 frames
 
     for (int a = 0; a < 3; ++a)
@@ -72,7 +72,7 @@ int main()
             check(nm, simple(t.pts));
         }
 
-    // The four old presets must keep exactly the numbers they had.
+    // The remaining original presets must keep exactly the numbers they had.
     {
         ShapeTemplate<Pt> r = makeTemplate<Pt>(kTplRectangle, 9.0 / 16.0);
         check("rectangle exact", r.pts[0].x == 0.25 && r.pts[0].y == 0.25 && r.pts[2].x == 0.75 && r.pts[2].y == 0.75);
@@ -83,6 +83,10 @@ int main()
         ShapeTemplate<Pt> s = makeTemplate<Pt>(kTplStar, 9.0 / 16.0);
         check("star tip is at the top", std::fabs(s.pts[0].x - 0.5) < 1e-12 && std::fabs(s.pts[0].y - 0.8) < 1e-12);
     }
+
+    // Arrow is now the final preset in the five-entry list.
+    check("five presets and Arrow remapping", kTemplateCount == 5 && kTplArrow == 4 &&
+          makeTemplate<Pt>(kTplArrow, 0.5625).pts.size() == 7);
 
     // Unknown kind gives an empty shape.
     check("unknown kind is empty", makeTemplate<Pt>(99, 0.5625).pts.empty());

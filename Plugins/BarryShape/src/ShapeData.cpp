@@ -524,7 +524,7 @@ static bool shapeForKind(OfxParamSetHandle ps, int kind, double time, double ext
             return false;
         for (OfxPointD &p : tpl.pts) { p.x *= extW; p.y *= extH; }
         pts = tpl.pts;
-        // The preset's own radius (Circle, Heart) or your Corner radius, whichever is larger.
+        // The preset's own radius (Circle) or your Corner radius, whichever is larger.
         double slider = 0.0;
         OfxParamHandle sh = nullptr;
         if (gParamHost->paramGetHandle(ps, pname::kCornerRadius, &sh, nullptr) == kOfxStatOK && sh)

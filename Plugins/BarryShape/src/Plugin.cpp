@@ -112,7 +112,7 @@ static OfxStatus onInstanceChanged(OfxImageEffectHandle effect, OfxPropertySetHa
     double changeTime = 0.0;
     gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &changeTime);
 
-    // Shape dropdown: 0 = Custom (do nothing), 1..6 = Triangle, Rectangle, Circle, Star, Heart, Arrow.
+    // Shape dropdown: 0 = Custom, 1..5 = Triangle, Rectangle, Circle, Star, Arrow.
     // A preset is loaded only when the dropdown really moves to a DIFFERENT shape than the last one loaded.
     // When the dropdown has two or more keyframes, the keyframes animate the shape and nothing is loaded.
     if (strcmp(changed, pname::kShapeKind) == 0) {

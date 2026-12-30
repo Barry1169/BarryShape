@@ -11,6 +11,7 @@
 #include "ParamDefs.h"
 #include "ParamValues.h"
 #include "Fill.h"
+#include "ShapeTemplates.h"
 #include <map>
 #include <string>
 #include <vector>
@@ -42,7 +43,7 @@ int readInt(OfxParamSetHandle ps, double time, const char *name, int def)
 namespace {
 
 struct UiState {
-    int  shapeKind;     // 0 Custom, 1 Triangle, 2 Rectangle, 3 Circle, 4 Star, 5 Heart, 6 Arrow
+    int  shapeKind;     // 0 Custom, 1 Triangle, 2 Rectangle, 3 Circle, 4 Star, 5 Arrow
     bool fillOn;
     int  fillType;      // 0 None, 1 Solid, 2 Linear, 3 Radial, 4 Angular, 5 Diamond
     bool strokeOn;
@@ -60,7 +61,7 @@ bool knownShape(const UiState &s)
 {
     // Invalid values hide the geometry section rather than presenting a
     // misleading preset-specific layout. Read failures use the Triangle default.
-    return s.shapeKind >= 0 && s.shapeKind <= 6;
+    return s.shapeKind >= 0 && s.shapeKind <= kTemplateCount;
 }
 
 const Rule kRules[] = {

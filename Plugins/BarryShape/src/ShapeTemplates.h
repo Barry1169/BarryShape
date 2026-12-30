@@ -10,10 +10,9 @@ enum TemplateKind {
     kTplRectangle = 1,
     kTplCircle    = 2,
     kTplStar      = 3,
-    kTplHeart     = 4,
-    kTplArrow     = 5
+    kTplArrow     = 4
 };
-static const int kTemplateCount = 6;
+static const int kTemplateCount = 5;
 
 template <class P>
 struct ShapeTemplate {
@@ -61,27 +60,6 @@ static ShapeTemplate<P> makeTemplate(int kind, double hw)
             double a = kPi * (0.5 + i / 5.0);
             t.pts.push_back(at(R * std::cos(a), R * std::sin(a)));
         }
-    } else if (kind == kTplHeart) {
-        // Heart, 12 points. The two lobes are corners that the Corner radius rounds into curves.
-        // The short edges next to the tip and the dip limit the rounding there, so those two stay sharp.
-        const double k = 0.6;   // overall size, frame heights
-        static const double h[12][2] = {
-            {  0.00, -0.52 },   // bottom tip
-            {  0.08, -0.42 },   // tip, right
-            {  0.52,  0.02 },   // right side
-            {  0.52,  0.38 },   // right lobe, outer corner
-            {  0.30,  0.52 },   // right lobe, top
-            {  0.06,  0.38 },   // right of the dip
-            {  0.00,  0.24 },   // dip
-            { -0.06,  0.38 },   // left of the dip
-            { -0.30,  0.52 },   // left lobe, top
-            { -0.52,  0.38 },   // left lobe, outer corner
-            { -0.52,  0.02 },   // left side
-            { -0.08, -0.42 }    // tip, left
-        };
-        for (int i = 0; i < 12; ++i)
-            t.pts.push_back(at(h[i][0] * k, h[i][1] * k));
-        t.radiusPct = 14.0;
     } else if (kind == kTplArrow) {
         // Arrow pointing up: head and shaft, 7 points.
         const double k = 0.6;

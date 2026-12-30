@@ -33,7 +33,7 @@ function(barry_add_plugin plugin_name)
   if(NOT DEFINED OFX_SDK_DIR OR NOT EXISTS "${OFX_SDK_DIR}/include/ofxImageEffect.h")
     message(FATAL_ERROR
       "barry_add_plugin(${plugin_name}): OpenFX SDK not resolved (OFX_SDK_DIR='${OFX_SDK_DIR}').\n"
-      "Call barry_find_openfx_sdk(...) from BarryOpenFXSDK.cmake first.")
+      "Call barry_find_openfx_sdk() from BarryOpenFXSDK.cmake first.")
   endif()
 
   # DaVinci Resolve (and every other current OFX host) is 64-bit: a 32-bit

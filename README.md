@@ -7,11 +7,7 @@ OpenFX SDK. Currently implemented: **BarryShape**.
 DaVinciPlugins/
 |
 +-- OpenFX/
-|   +-- SDK/                     shared OpenFX SDK (downloaded locally,
-|   |                            not committed; see OpenFX/README.md)
-|   |   +-- include/
-|   |   +-- Support/
-|   +-- README.md
+|   +-- README.md               external SDK setup (SDK is not stored here)
 |
 +-- Plugins/
 |   +-- BarryShape/              implemented plugin
@@ -42,14 +38,10 @@ DaVinciPlugins/
 - **Visual Studio 2022** with "Desktop development with C++" (x64), and
   **CMake** 3.15+ (on Windows, use the "x64 Native Tools Command Prompt
   for VS 2022", or pass `-G "Visual Studio 17 2022" -A x64`).
-- **OpenFX SDK** — one shared copy for all plugins, found in this order:
-  1. `-DOFX_SDK_DIR=<path>` on the CMake command line, or the
-     `OFX_SDK_DIR` environment variable (use this if you already have the
-     SDK downloaded somewhere);
-  2. `OpenFX/SDK/` in this workspace
-     (`git clone https://github.com/AcademySoftwareFoundation/openfx.git OpenFX/SDK`);
-  3. a legacy `openfx` folder next to this workspace folder.
-  See `OpenFX/README.md`.
+- **OpenFX SDK** — one external checkout shared by all plugins. On Windows
+  the default is `C:\OpenFX\SDK`; override it with `-DOFX_SDK_DIR=<path>` or
+  the `OFX_SDK_DIR` environment variable. The SDK is not stored in this
+  repository. See `OpenFX/README.md`.
 
 ## Build (Visual Studio 2022)
 
@@ -132,8 +124,8 @@ shared OpenFX SDK, `Shared/cmake/` helpers (`barry_find_openfx_sdk`,
 
 ## Notes / status
 
-- BarryShape functionality is unchanged by this reorganization; only file
-  locations and CMake wiring moved (`git mv`, history preserved).
+- Shared CMake and installer logic stays in one place; plugin-specific
+  behaviour remains under `Plugins/BarryShape`.
 - Plugin target/bundle logic lives once in
   `Shared/cmake/BarryPlugin.cmake` (`barry_add_plugin()`); per-plugin
   `CMakeLists.txt` files stay short and cannot drift apart. The root
@@ -144,4 +136,5 @@ shared OpenFX SDK, `Shared/cmake/` helpers (`barry_find_openfx_sdk`,
 - In a workspace build, one broken plugin fails the overall build step;
   build just one target (`cmake --build build --target BarryShape`),
   drop it from `BARRY_ENABLED_PLUGINS`, or use its standalone build.
-- The OpenFX SDK and all build outputs/bundles are git-ignored.
+- Build outputs/bundles and local ZIP/patch delivery artifacts are git-ignored;
+  the OpenFX SDK remains external to this repository.

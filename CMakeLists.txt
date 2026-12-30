@@ -14,14 +14,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(BARRY_ENABLED_PLUGINS "BarryShape" CACHE STRING
     "Semicolon-separated plugins under Plugins/ to build")
 
-# Shared OpenFX SDK (third-party, not committed; see OpenFX/README.md).
-# Candidates: the workspace SDK folder first, then the legacy layout with an
-# "openfx" sibling folder next to this workspace.
+# Shared OpenFX SDK: one external checkout, never committed to this repo.
+# Windows defaults to C:/OpenFX/SDK; override with OFX_SDK_DIR if needed.
 include("${CMAKE_CURRENT_SOURCE_DIR}/Shared/cmake/BarryOpenFXSDK.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/Shared/cmake/BarryPlugin.cmake")
-barry_find_openfx_sdk(
-  "${CMAKE_CURRENT_SOURCE_DIR}/OpenFX/SDK"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../openfx")
+barry_find_openfx_sdk()
 message(STATUS "Using OpenFX SDK: ${OFX_SDK_DIR}")
 
 # Shared code for future plugins (currently empty on purpose: no working

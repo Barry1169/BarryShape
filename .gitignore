@@ -13,10 +13,9 @@ Plugins/*/build/
 Distribution/*
 !Distribution/README.md
 
-# OpenFX SDK: downloaded locally into OpenFX/SDK, shared by all plugins,
-# never committed (see OpenFX/README.md)
-OpenFX/SDK/*
-!OpenFX/SDK/.gitkeep
+# Local delivery archives are not source and must not be committed.
+*.zip
+*.patch
 
 # Debug logs written by plugins when their debug logging is enabled
 BarryShape.log

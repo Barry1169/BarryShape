@@ -6,8 +6,8 @@ rem derived from this script's own folder, so it works both standalone
 rem (Plugins\BarryShape\build-install.bat) and as copied to the workspace
 rem root (build-install.bat, which builds all enabled plugins).
 rem Optional env vars:
-rem   OFX_SDK_DIR       path to the OpenFX SDK (default: workspace OpenFX\SDK,
-rem                     then a legacy ..\openfx folder; see OpenFX\README.md)
+rem   OFX_SDK_DIR       path to the OpenFX SDK (default: C:\OpenFX\SDK)
+rem                     override with the OFX_SDK_DIR environment variable
 rem   OFX_PLUGIN_DIR    install parent folder (default: %CommonProgramFiles%\OFX\Plugins)
 
 set "PROJ=%~dp0"
@@ -19,8 +19,8 @@ set "BUNDLE_SRC=%BUNDLE_ROOT%\BarryShape.ofx.bundle"
 
 if not defined OFX_PLUGIN_DIR set "OFX_PLUGIN_DIR=%CommonProgramFiles%\OFX\Plugins"
 
-set "SDK_ARG="
-if defined OFX_SDK_DIR set "SDK_ARG=-DOFX_SDK_DIR=%OFX_SDK_DIR%"
+if not defined OFX_SDK_DIR set "OFX_SDK_DIR=C:\OpenFX\SDK"
+set "SDK_ARG=-DOFX_SDK_DIR=%OFX_SDK_DIR%"
 
 echo [1/5] Configuring...
 rem Always configure (it is fast): with a cached build folder, configure
@@ -29,9 +29,9 @@ rem generator that failure does not always reach this script's
 rem errorlevel - the build then looks successful and a stale bundle
 rem gets installed. Configuring here makes failures stop the script.
 if not exist "%PROJ%\build\CMakeCache.txt" (
-    cmake -S "%PROJ%" -B "%PROJ%\build" -A x64 %SDK_ARG%
+    cmake -S "%PROJ%" -B "%PROJ%\build" -A x64 "%SDK_ARG%"
 ) else (
-    cmake -S "%PROJ%" -B "%PROJ%\build" %SDK_ARG%
+    cmake -S "%PROJ%" -B "%PROJ%\build" "%SDK_ARG%"
 )
 if errorlevel 1 goto fail
 

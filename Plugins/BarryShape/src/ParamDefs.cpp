@@ -222,14 +222,14 @@ const std::vector<ParamDef> &paramDefinitions()
         // ---- Shape -----------------------------------------------------
         // Picking a shape applies it at once. Editing a point by hand sets
         // shapeKind back to Custom (ShapeData::setShapeKindCustom).
-        defChoice(pname::kShapeKind, "Shape", { "Custom", "Triangle", "Rectangle", "Circle", "Star", "Heart", "Arrow" }, 1),
+        defChoice(pname::kShapeKind, "Shape", { "Custom", "Triangle", "Rectangle", "Circle", "Star", "Arrow" }, 1),
         defButton(pname::kClearShape, "Clear shape"),
 
         // ---- Shape geometry --------------------------------------------
         // These are the original transform parameters, moved only in the
         // Inspector. Their saved-project identifiers and render maths stay
         // unchanged. Custom additionally exposes the existing point rows;
-        // Circle/Heart/Star retain their existing Corner radius controls.
+        // Circle/Star retain their existing Corner radius controls.
         defGroup (pname::kShapeGeometryGroup, "Shape geometry", 1),
         defDouble(pname::kShapeWidth, "Width (%)", 100.0, 1.0, 1000.0, 10.0, 300.0, pname::kShapeGeometryGroup),
         defDouble(pname::kShapeHeight, "Height (%)", 100.0, 1.0, 1000.0, 10.0, 300.0, pname::kShapeGeometryGroup),
@@ -318,7 +318,7 @@ const std::vector<ParamDef> &paramDefinitions()
         defDouble(pname::kCornerBase, "Corner base", 0.0, 0.0, 100.0, 0.0, 100.0, nullptr, true),
 
         // ---- Hidden leftovers, kept so old projects load -----------------
-        defChoice(pname::kMorphTo, "Morph to", { "None", "Triangle", "Rectangle", "Circle", "Star", "Heart", "Arrow" }, 0, true),
+        defChoice(pname::kMorphTo, "Morph to", { "None", "Triangle", "Rectangle", "Circle", "Star", "Arrow" }, 0, true),
         defDouble(pname::kMorphAmount, "Morph amount (%)", 0.0, 0.0, 100.0, 0.0, 100.0, nullptr, true),
         defBool  (pname::kMorphFlip, "Flip direction", 0, nullptr, true),
         defChoice(pname::kBackground, "Background", { "Source", "Transparent" }, 0, true),

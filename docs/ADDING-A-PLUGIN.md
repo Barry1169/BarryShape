@@ -44,8 +44,8 @@ Rules that keep plugins from colliding:
 
 | Shared thing | Where | What you get |
 |---|---|---|
-| OpenFX SDK (one copy) | `OpenFX/SDK/` | Single SDK checkout for all plugins; resolved via `-DOFX_SDK_DIR` / `OFX_SDK_DIR` env / `OpenFX/SDK` |
-| SDK lookup | `Shared/cmake/BarryOpenFXSDK.cmake` → `barry_find_openfx_sdk(<candidates…>)` | Sets `OFX_SDK_DIR`, fails with instructions if missing |
+| OpenFX SDK (one external checkout) | `C:\OpenFX\SDK` on Windows | Shared by all plugins; override with `-DOFX_SDK_DIR` / `OFX_SDK_DIR` |
+| SDK lookup | `Shared/cmake/BarryOpenFXSDK.cmake` → `barry_find_openfx_sdk()` | Sets `OFX_SDK_DIR`, fails with instructions if missing |
 | Plugin target + bundle staging | `Shared/cmake/BarryPlugin.cmake` → `barry_add_plugin(<Name> VERSION … SOURCES …)` | 64-bit guard, static MSVC runtime, `<build>/bundle/<Name>.ofx.bundle/` with `Info.plist` + binary |
 | Workspace build switch | Root `CMakeLists.txt` → `BARRY_ENABLED_PLUGINS` | Enable/disable plugins per build; defaults to `BarryShape` |
 | Build + install everything | Root `build-install.bat` | Builds all enabled plugins, installs every staged bundle — no script edits per plugin |
@@ -63,8 +63,8 @@ plumbing, Inspector `defineBool/defineDouble/…` helper style,
    `CMakeLists.txt`, `resources/`, `build-install.bat`, `README.md` as the skeleton).
 2. Delete/rename BarryShape-specific sources; write your own `src/`
    with a **unique plugin ID** in `Plugin.cpp` (`com.BarryOFXPlugin.<Name>`).
-3. In `CMakeLists.txt`: prefix test targets `<Name>…Test`, keep the
-   `barry_find_openfx_sdk(...)` candidates, and make the single call:
+3. In `CMakeLists.txt`: prefix test targets `<Name>…Test`, call
+   `barry_find_openfx_sdk()` with no candidate folders, and make the single call:
 
    ```cmake
    barry_add_plugin(<Name>
