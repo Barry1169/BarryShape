@@ -9,7 +9,7 @@
 # include/ofxImageEffect.h. Resolution order:
 #   1. a valid OFX_SDK_DIR cache value (-DOFX_SDK_DIR=...)
 #   2. a valid OFX_SDK_DIR environment variable
-#   3. C:/OpenFX/SDK on Windows
+#   3. D:/DavinciWorkspace/openfx on Windows
 #
 # There is deliberately no repository-local SDK copy and no legacy fallback.
 # The SDK is third-party and is never committed to this repo.
@@ -20,7 +20,7 @@ function(barry_find_openfx_sdk)
     endif()
     message(FATAL_ERROR
       "OpenFX SDK headers not found in OFX_SDK_DIR='${OFX_SDK_DIR}'.\n"
-      "Use C:/OpenFX/SDK on Windows or override it with "
+      "Use D:/DavinciWorkspace/openfx on Windows or override it with "
       "-DOFX_SDK_DIR=<path-to-openfx>.")
   endif()
 
@@ -35,7 +35,7 @@ function(barry_find_openfx_sdk)
   endif()
 
   if(WIN32)
-    set(_barry_default_sdk "C:/OpenFX/SDK")
+    set(_barry_default_sdk "D:/DavinciWorkspace/openfx")
     if(EXISTS "${_barry_default_sdk}/include/ofxImageEffect.h")
       set(OFX_SDK_DIR "${_barry_default_sdk}" CACHE PATH "Path to the OpenFX SDK" FORCE)
       return()
@@ -44,6 +44,6 @@ function(barry_find_openfx_sdk)
 
   message(FATAL_ERROR
     "OpenFX SDK not found. Expected include/ofxImageEffect.h in "
-    "C:/OpenFX/SDK on Windows, or set OFX_SDK_DIR / -DOFX_SDK_DIR=<path>.\n"
+    "D:/DavinciWorkspace/openfx on Windows, or set OFX_SDK_DIR / -DOFX_SDK_DIR=<path>.\n"
     "The SDK is external and is not copied into this repository.")
 endfunction()

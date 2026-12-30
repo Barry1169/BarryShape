@@ -45,7 +45,7 @@ endif()
 # Shared OpenFX SDK lookup (see Shared/cmake/BarryOpenFXSDK.cmake).
 # In a workspace build the root CMakeLists has already included the helper
 # and resolved OFX_SDK_DIR. Standalone, resolve the same single external SDK:
-#   -DOFX_SDK_DIR / $OFX_SDK_DIR, then C:/OpenFX/SDK on Windows.
+#   -DOFX_SDK_DIR / $OFX_SDK_DIR, then D:/DavinciWorkspace/openfx on Windows.
 # ---------------------------------------------------------------------------
 if(NOT COMMAND barry_find_openfx_sdk)
   set(_barry_sdk_helper "${CMAKE_CURRENT_SOURCE_DIR}/../../Shared/cmake/BarryOpenFXSDK.cmake")

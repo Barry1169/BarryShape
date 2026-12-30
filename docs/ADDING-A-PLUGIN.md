@@ -44,14 +44,13 @@ Rules that keep plugins from colliding:
 
 | Shared thing | Where | What you get |
 |---|---|---|
-| OpenFX SDK (one external checkout) | `C:\OpenFX\SDK` on Windows | Shared by all plugins; override with `-DOFX_SDK_DIR` / `OFX_SDK_DIR` |
+| OpenFX SDK (one external checkout) | `D:\DavinciWorkspace\openfx` on Windows | Shared by all plugins; override with `-DOFX_SDK_DIR` / `OFX_SDK_DIR` |
 | SDK lookup | `Shared/cmake/BarryOpenFXSDK.cmake` → `barry_find_openfx_sdk()` | Sets `OFX_SDK_DIR`, fails with instructions if missing |
 | Plugin target + bundle staging | `Shared/cmake/BarryPlugin.cmake` → `barry_add_plugin(<Name> VERSION … SOURCES …)` | 64-bit guard, static MSVC runtime, `<build>/bundle/<Name>.ofx.bundle/` with `Info.plist` + binary |
 | Workspace build switch | Root `CMakeLists.txt` → `BARRY_ENABLED_PLUGINS` | Enable/disable plugins per build; defaults to `BarryShape` |
 | Build + install everything | Root `build-install.bat` | Builds all enabled plugins, installs every staged bundle — no script edits per plugin |
 | Build output staging | `build/bundle/<Name>.ofx.bundle/` | Per-plugin subfolders, no name collisions |
 | Publishing | `Distribution/` | Staged zips/bundles for release (generated content git-ignored) |
-| Future shared C++ | `Shared/include/`, `Shared/src/` (+ `BarryShared` INTERFACE target in root CMakeLists) | Empty today. When a 2nd plugin needs the *same* C++ (host plumbing, logging, param helpers), move it there once and link `BarryShared` — don't copy-paste it per plugin |
 
 Copy-from-BarryShape (patterns, adapt contents): `Host.h/.cpp` suite
 plumbing, Inspector `defineBool/defineDouble/…` helper style,

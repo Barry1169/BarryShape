@@ -6,7 +6,7 @@ rem derived from this script's own folder, so it works both standalone
 rem (Plugins\BarryShape\build-install.bat) and as copied to the workspace
 rem root (build-install.bat, which builds all enabled plugins).
 rem Optional env vars:
-rem   OFX_SDK_DIR       path to the OpenFX SDK (default: C:\OpenFX\SDK)
+rem   OFX_SDK_DIR       path to the OpenFX SDK (default: D:\DavinciWorkspace\openfx)
 rem                     override with the OFX_SDK_DIR environment variable
 rem   OFX_PLUGIN_DIR    install parent folder (default: %CommonProgramFiles%\OFX\Plugins)
 
@@ -19,7 +19,7 @@ set "BUNDLE_SRC=%BUNDLE_ROOT%\BarryShape.ofx.bundle"
 
 if not defined OFX_PLUGIN_DIR set "OFX_PLUGIN_DIR=%CommonProgramFiles%\OFX\Plugins"
 
-if not defined OFX_SDK_DIR set "OFX_SDK_DIR=C:\OpenFX\SDK"
+if not defined OFX_SDK_DIR set "OFX_SDK_DIR=D:\DavinciWorkspace\openfx"
 set "SDK_ARG=-DOFX_SDK_DIR=%OFX_SDK_DIR%"
 
 echo [1/5] Configuring...

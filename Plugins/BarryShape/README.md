@@ -19,14 +19,14 @@ You need:
 - A C++ compiler — on Windows, **Visual Studio 2026** with
   "Desktop development with C++" (x64)
 - The shared external **OpenFX SDK**. On Windows its default location is
-  `C:\OpenFX\SDK`; override it with `-DOFX_SDK_DIR=<path>` or the
+  `D:\DavinciWorkspace\openfx`; override it with `-DOFX_SDK_DIR=<path>` or the
   `OFX_SDK_DIR` environment variable. It is not stored in this repository
   (see `<workspace>/OpenFX/README.md`).
 
 Windows VS2026 build (from the workspace root):
 
 ```
-set OFX_SDK_DIR=C:\OpenFX\SDK
+set OFX_SDK_DIR=D:\DavinciWorkspace\openfx
 set BARRY_CMAKE_GENERATOR=Visual Studio 18 2026
 cmake -S Plugins/BarryShape -B build -G "%BARRY_CMAKE_GENERATOR%" -A x64 -DOFX_SDK_DIR="%OFX_SDK_DIR%"
 cmake --build build --config Release
@@ -130,11 +130,11 @@ will not appear until you quit and relaunch it.
 
 From an **x64 Native Tools Command Prompt for VS 2022**, these commands use
 `D:\DavinciWorkspace\BarryStroke\DaVinciPlugins` as the workspace and
-`C:\OpenFX\SDK` as the SDK checkout:
+`D:\DavinciWorkspace\openfx` as the SDK checkout:
 
 ```bat
 set "WORKSPACE=D:\DavinciWorkspace\BarryStroke\DaVinciPlugins"
-set "OFX_SDK_DIR=C:\OpenFX\SDK"
+set "OFX_SDK_DIR=D:\DavinciWorkspace\openfx"
 set "BARRY_CMAKE_GENERATOR=Visual Studio 17 2022"
 cd /d "%WORKSPACE%\Plugins\BarryShape"
 dir "%OFX_SDK_DIR%\include\ofxImageEffect.h"
@@ -176,7 +176,7 @@ script.
 
 **Build errors**
 
-- *"OpenFX SDK not found"* — use the external `C:\OpenFX\SDK` checkout on
+- *"OpenFX SDK not found"* — use the external `D:\DavinciWorkspace\openfx` checkout on
   Windows, or pass `-DOFX_SDK_DIR=<path>` (see `<workspace>/OpenFX/README.md`).
 - *"must be built as 64-bit"* — reconfigure with `-A x64` (Windows).
 

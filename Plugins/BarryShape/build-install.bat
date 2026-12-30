@@ -5,7 +5,7 @@ rem .ofx.bundle and install it into the OFX Plugins folder. Every path is
 rem derived from this script's own folder. This standalone script builds and
 rem installs BarryShape only; the workspace root script handles all plugins.
 rem Optional env vars:
-rem   OFX_SDK_DIR       path to the OpenFX SDK (default: C:\OpenFX\SDK)
+rem   OFX_SDK_DIR       path to the OpenFX SDK (default: D:\DavinciWorkspace\openfx)
 rem                     override with the OFX_SDK_DIR environment variable
 rem   OFX_PLUGIN_DIR    install parent folder (default: %CommonProgramFiles%\OFX\Plugins)
 rem   BARRY_CMAKE_GENERATOR  CMake generator (default: Visual Studio 18 2026)
@@ -19,7 +19,7 @@ set "BUNDLE_SRC=%BUNDLE_ROOT%\BarryShape.ofx.bundle"
 
 if not defined OFX_PLUGIN_DIR set "OFX_PLUGIN_DIR=%CommonProgramFiles%\OFX\Plugins"
 
-if not defined OFX_SDK_DIR set "OFX_SDK_DIR=C:\OpenFX\SDK"
+if not defined OFX_SDK_DIR set "OFX_SDK_DIR=D:\DavinciWorkspace\openfx"
 set "SDK_ARG=-DOFX_SDK_DIR=%OFX_SDK_DIR%"
 if not defined BARRY_CMAKE_GENERATOR set "BARRY_CMAKE_GENERATOR=Visual Studio 18 2026"
 set "ARCH_ARG="
