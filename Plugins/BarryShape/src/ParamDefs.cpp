@@ -299,7 +299,7 @@ const std::vector<ParamDef> &paramDefinitions()
         defBool  (pname::kShowHandles, "Show viewer handles", 1, pname::kViewerGroup),
         defBool  (pname::kControllerLabels, "Show button names", 1, pname::kViewerGroup),
         defDouble(pname::kControllerSize, "Controller size (%)", 100.0, 50.0, 200.0, 50.0, 150.0, pname::kViewerGroup),
-        defChoice(pname::kControllerPos, "Controller position", { "Bottom left", "Below shape", "Above shape" }, 0, false, pname::kViewerGroup),
+        defChoice(pname::kControllerPos, "Controller position", { "Image bottom left", "Below shape", "Above shape" }, 0, false, pname::kViewerGroup),
         defDouble(pname::kControllerOpacity, "Controller opacity (%)", 90.0, 20.0, 100.0, 20.0, 100.0, pname::kViewerGroup),
 
         // ---- Hidden: the overlay / shape data manages these -------------

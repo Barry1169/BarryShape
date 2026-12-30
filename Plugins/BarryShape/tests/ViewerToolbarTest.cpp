@@ -3,7 +3,6 @@
 #include <cstdio>
 #include <cstring>
 #include "../src/ViewerToolbar.h"
-#include "../src/OverlayMath.h"
 
 static int failures = 0;
 static int checks = 0;
@@ -116,43 +115,37 @@ int main()
           near(large.panel.x1 - large.panel.x0, 2.0 * (layout.panel.x1 - layout.panel.x0)));
     check("scaled panel keeps its origin", near(large.panel.x0, 100.0) && near(large.panel.y0, 200.0));
 
-    // The overlay's pen calibration and zoom extrapolation keep the toolbar
-    // at a fixed screen-space margin when the viewer pans or zooms.
-    double originX = 0.0, originY = 0.0;
-    check("initial viewport calibration is valid",
-          viewOriginFromPen(150.0, 250.0, 100, 200, 0.5, 0.25, originX, originY));
-    Layout anchored;
-    check("viewer anchored layout is valid",
-          makeLayout(originX + 8.0 * 0.5, originY + 8.0 * 0.25,
-                     0.5, 0.25, 100.0, true, anchored));
-    check("initial toolbar screen margin x",
-          near((anchored.panel.x0 - originX) / 0.5, 8.0));
-    check("initial toolbar screen margin y",
-          near((anchored.panel.y0 - originY) / 0.25, 8.0));
+    // Resolve-safe default: the panel origin is the canonical image's
+    // bottom-left plus a screen-pixel margin. It never depends on pen or
+    // viewport calibration, while PixelScale keeps the controls screen-sized.
+    const double imagePsX = 0.5, imagePsY = 0.25;
+    Layout imageAnchored;
+    check("image anchored layout is valid",
+          makeLayout(kMargin * imagePsX, kMargin * imagePsY,
+                     imagePsX, imagePsY, 100.0, true, imageAnchored));
+    check("image anchor keeps x margin", near(imageAnchored.panel.x0, kMargin * imagePsX));
+    check("image anchor keeps y margin", near(imageAnchored.panel.y0, kMargin * imagePsY));
+    check("image anchor has finite panel bounds",
+          std::isfinite(imageAnchored.panel.x0) && std::isfinite(imageAnchored.panel.y0) &&
+          std::isfinite(imageAnchored.panel.x1) && std::isfinite(imageAnchored.panel.y1));
+    check("image anchor first control hit rectangle",
+          buttonAt(imageAnchored,
+                   (imageAnchored.buttons[0].x0 + imageAnchored.buttons[0].x1) * 0.5,
+                   (imageAnchored.buttons[0].y0 + imageAnchored.buttons[0].y1) * 0.5) == 0);
+    check("image anchor last control hit rectangle",
+          buttonAt(imageAnchored,
+                   (imageAnchored.buttons[8].x0 + imageAnchored.buttons[8].x1) * 0.5,
+                   (imageAnchored.buttons[8].y0 + imageAnchored.buttons[8].y1) * 0.5) == 8);
 
-    double pannedX = 0.0, pannedY = 0.0;
-    check("panned viewport calibration is valid",
-          viewOriginFromPen(130.0, 230.0, 100, 200, 0.5, 0.25, pannedX, pannedY));
-    Layout panned;
-    check("panned layout is valid",
-          makeLayout(pannedX + 8.0 * 0.5, pannedY + 8.0 * 0.25,
-                     0.5, 0.25, 100.0, true, panned));
-    check("pan keeps toolbar screen margin x",
-          near((panned.panel.x0 - pannedX) / 0.5, 8.0));
-    check("pan keeps toolbar screen margin y",
-          near((panned.panel.y0 - pannedY) / 0.25, 8.0));
-
-    const double zoomedX = viewOriginAtScale(150.0, originX, 0.5, 1.0);
-    const double zoomedY = viewOriginAtScale(250.0, originY, 0.25, 0.5);
-    Layout zoomed;
-    check("zoomed layout is valid",
-          makeLayout(zoomedX + 8.0, zoomedY + 4.0, 1.0, 0.5, 100.0, true, zoomed));
-    check("zoom keeps toolbar screen margin x", near(zoomed.panel.x0 - zoomedX, 8.0));
-    check("zoom keeps toolbar screen margin y", near((zoomed.panel.y0 - zoomedY) / 0.5, 8.0));
+    Layout imageZoomed;
+    check("zoomed image anchored layout is valid",
+          makeLayout(kMargin * 1.0, kMargin * 0.5, 1.0, 0.5, 100.0, true, imageZoomed));
+    check("zoom keeps image x margin", near(imageZoomed.panel.x0, kMargin));
+    check("zoom keeps image y margin", near(imageZoomed.panel.y0, kMargin * 0.5));
     check("zoom keeps reference cell width",
-          near((zoomed.buttons[1].x0 - zoomed.buttons[0].x0), 96.0));
+          near(imageZoomed.buttons[1].x0 - imageZoomed.buttons[0].x0, 96.0));
     check("zoom keeps reference cell height",
-          near(zoomed.buttons[0].y0 - zoomed.buttons[5].y0, 18.0));
+          near(imageZoomed.buttons[0].y0 - imageZoomed.buttons[5].y0, 18.0));
 
     Layout invalid;
     check("zero x scale is rejected",

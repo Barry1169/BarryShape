@@ -6,39 +6,6 @@
 #include <cstddef>
 #include <vector>
 
-// Convert a pen position in viewport pixels to the canonical origin of the
-// viewer. The same equation applies while the pointer moves without panning:
-// both terms change together, so the resulting origin stays constant.
-static inline bool viewOriginFromPen(double penX, double penY,
-                                     int viewportX, int viewportY,
-                                     double scaleX, double scaleY,
-                                     double &originX, double &originY)
-{
-    if (viewportX < 0 || viewportY < 0 ||
-        scaleX <= 0.0 || scaleY <= 0.0 ||
-        !std::isfinite(scaleX) || !std::isfinite(scaleY))
-        return false;
-    const double ox = penX - viewportX * scaleX;
-    const double oy = penY - viewportY * scaleY;
-    if (!std::isfinite(ox) || !std::isfinite(oy))
-        return false;
-    originX = ox;
-    originY = oy;
-    return true;
-}
-
-// Extrapolate a viewport origin after a zoom about a known canonical anchor.
-// Until the next pen event supplies exact viewport data, this keeps a fixed
-// screen-space toolbar anchored instead of letting it drift with the image.
-static inline double viewOriginAtScale(double anchor, double oldOrigin,
-                                       double oldScale, double newScale)
-{
-    if (oldScale <= 0.0 || newScale <= 0.0 ||
-        !std::isfinite(oldScale) || !std::isfinite(newScale))
-        return oldOrigin;
-    return anchor - (anchor - oldOrigin) * (newScale / oldScale);
-}
-
 // Move one closed-polygon edge along its own normal. Only the two vertices
 // belonging to that edge change; all other vertices are copied unchanged.
 // For a rectangle's top edge this raises/lowers just the two top vertices,

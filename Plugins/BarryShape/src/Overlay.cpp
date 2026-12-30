@@ -68,14 +68,11 @@ struct OverlayState {
     bool   gLockProp = false;                          // corner drags keep proportions
     bool   gControllerLabels = true;                   // show full toolbar names
     double gControllerSize = 100.0;                    // button bar size, percent
-    int    gControllerPos = 0;                         // 0 viewer, 1 below shape, 2 above shape
+    int    gControllerPos = 0;                         // 0 image, 1 below shape, 2 above shape
     double gControllerOpacity = 90.0;                  // button bar opacity, percent
     double gBtnUnitX = 1.0, gBtnUnitY = 1.0;           // canonical units per toolbar pixel
     barry_toolbar::Layout gToolbarLayout;              // last shared drawing/hit-test layout
-    bool   gViewOriginValid = false;                   // viewer calibration fallback
-    double gViewOriginX = 0.0, gViewOriginY = 0.0;     // canonical coords of the viewer viewport's (0,0)
-    double gViewOriginPsX = 0.0, gViewOriginPsY = 0.0; // PixelScale at calibration
-    double gViewAnchorX = 0.0, gViewAnchorY = 0.0;     // pen's canonical point at calibration
+    bool   gToolbarLayoutValid = false;                // a Draw or PenDown built a finite layout
 
     // What a drag grabbed (set on PenDown, used on PenMotion until PenUp).
     DragMode gDragMode = DM_None;
@@ -146,13 +143,7 @@ static void cancelDrag(OverlayState &state)
 #define gBtnUnitX (gState.gBtnUnitX)
 #define gBtnUnitY (gState.gBtnUnitY)
 #define gToolbarLayout (gState.gToolbarLayout)
-#define gViewOriginValid (gState.gViewOriginValid)
-#define gViewOriginX (gState.gViewOriginX)
-#define gViewOriginY (gState.gViewOriginY)
-#define gViewOriginPsX (gState.gViewOriginPsX)
-#define gViewOriginPsY (gState.gViewOriginPsY)
-#define gViewAnchorX (gState.gViewAnchorX)
-#define gViewAnchorY (gState.gViewAnchorY)
+#define gToolbarLayoutValid (gState.gToolbarLayoutValid)
 #define gDragMode (gState.gDragMode)
 #define gDragEdge (gState.gDragEdge)
 #define gDragStartShape (gState.gDragStartShape)
@@ -209,10 +200,6 @@ public:
     ~OverlayStateGuard()
     {
         if (active_) gOverlayStates[inst_] = gState;
-    }
-    void restoreState(const OverlayState &state)
-    {
-        gState = state;
     }
 private:
     const void *inst_;
@@ -417,87 +404,22 @@ static void drawSquareHandle(OfxDrawContextHandle ctx, const OfxPointD &c, doubl
 using OverlayRect = barry_toolbar::Rect;
 constexpr int kToolbarButtonCount = barry_toolbar::kButtonCount;
 
-// A meaningful zoom change is different from an ordinary click. This is used
-// only to extrapolate the viewport anchor when a Draw arrives before the next
-// pen event; ordinary pen movement is recalibrated directly below.
-static bool viewScaleChanged(double oldScale, double newScale)
-{
-    if (oldScale <= 0.0 || newScale <= 0.0 ||
-        !std::isfinite(oldScale) || !std::isfinite(newScale))
-        return true;
-    return std::fabs(newScale - oldScale) > 1e-9 * std::max(1.0, std::max(oldScale, newScale));
-}
-
-// Learn the viewer viewport's bottom-left corner (canonical coords) from
-// canonical = origin + viewportPx * pixelScale. During ordinary viewer
-// movement, relearn on every pen event so panning and zooming are tracked.
-// During a shape drag, keep the existing anchor so the toolbar cannot follow
-// the pointer. If the host omits pen data, the previous anchor is retained.
-static void cacheViewOrigin(OfxPropertySetHandle inArgs, bool force)
-{
-    double pen[2] = { 0.0, 0.0 }, ps[2] = { 1.0, 1.0 };
-    int vp[2] = { 0, 0 };
-    if (gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 0, &pen[0]) != kOfxStatOK ||
-        gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 1, &pen[1]) != kOfxStatOK) {
-        uiLog("ui: anchor missing pen force=%d valid=%d", force, gViewOriginValid);
-        return;
-    }
-    if (gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 0, &vp[0]) != kOfxStatOK ||
-        gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 1, &vp[1]) != kOfxStatOK) {
-        uiLog("ui: anchor missing viewport force=%d valid=%d", force, gViewOriginValid);
-        return;
-    }
-    // Hosts may use -1,-1 for an unavailable pen viewport position.
-    if (vp[0] < 0 || vp[1] < 0) {
-        uiLog("ui: anchor unavailable viewport=(%d,%d) force=%d", vp[0], vp[1], force);
-        return;
-    }
-    if (gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &ps[0]) != kOfxStatOK ||
-        gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &ps[1]) != kOfxStatOK) {
-        uiLog("ui: anchor missing pixel scale force=%d", force);
-        return;
-    }
-    if (ps[0] <= 0.0 || ps[1] <= 0.0 ||
-        !std::isfinite(ps[0]) || !std::isfinite(ps[1])) {
-        uiLog("ui: anchor invalid pixel scale=(%.6f,%.6f)", ps[0], ps[1]);
-        return;
-    }
-    if (gViewOriginValid && !force) {
-        uiLog("ui: anchor frozen drag=%d index=%d origin=(%.3f,%.3f)",
-              gDragMode, gDragIndex, gViewOriginX, gViewOriginY);
-        return;
-    }
-
-    double ox = 0.0, oy = 0.0;
-    if (!viewOriginFromPen(pen[0], pen[1], vp[0], vp[1], ps[0], ps[1], ox, oy)) {
-        uiLog("ui: anchor calculation rejected pen=(%.3f,%.3f) viewport=(%d,%d) scale=(%.6f,%.6f)",
-              pen[0], pen[1], vp[0], vp[1], ps[0], ps[1]);
-        return;
-    }
-    uiLog("ui: anchor update force=%d old=(%.3f,%.3f) new=(%.3f,%.3f) pen=(%.3f,%.3f) viewport=(%d,%d) scale=(%.6f,%.6f)",
-          force, gViewOriginX, gViewOriginY, ox, oy, pen[0], pen[1], vp[0], vp[1], ps[0], ps[1]);
-    gViewOriginX = ox;
-    gViewOriginY = oy;
-    gViewOriginPsX = ps[0];
-    gViewOriginPsY = ps[1];
-    gViewAnchorX = pen[0];
-    gViewAnchorY = pen[1];
-    gViewOriginValid = true;
-}
-
 // The control box is a 5+4 grid of 96x36-pixel cells. Its default origin is
-// the viewer's bottom-left corner; the legacy below/above-shape positions are
-// retained for existing projects. pts are DISPLAY-space points.
+// the canonical image's bottom-left corner. Resolve does not provide a
+// consistent pen/viewport-to-canonical mapping, so a pen-derived viewport
+// origin must not be used for placement. The legacy below/above-shape
+// positions are retained for existing projects. pts are DISPLAY-space points.
 static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts,
                                double psx, double psy,
                                OverlayRect out[kToolbarButtonCount], OverlayRect *panelOut)
 {
+    gToolbarLayoutValid = false;
     if (!std::isfinite(psx) || psx <= 0.0) {
-        psx = (gViewOriginValid && gViewOriginPsX > 0.0) ? gViewOriginPsX : 1.0;
+        psx = 1.0;
         uiLog("ui: toolbar x scale fallback=%.6f", psx);
     }
     if (!std::isfinite(psy) || psy <= 0.0) {
-        psy = (gViewOriginValid && gViewOriginPsY > 0.0) ? gViewOriginPsY : 1.0;
+        psy = 1.0;
         uiLog("ui: toolbar y scale fallback=%.6f", psy);
     }
 
@@ -524,19 +446,9 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts,
     } else if (gControllerPos == 2) {   // above the shape, left-aligned
         x = b.x0;
         y = b.y1 + marginY;
-    } else if (gViewOriginValid) {
-        double originX = gViewOriginX;
-        double originY = gViewOriginY;
-        // A Draw can arrive after a wheel zoom but before the next pen event.
-        // Extrapolate about the last known canonical reference point until
-        // that event supplies the exact viewport origin.
-        if (gViewOriginPsX > 0.0 && viewScaleChanged(gViewOriginPsX, psx))
-            originX = viewOriginAtScale(gViewAnchorX, gViewOriginX, gViewOriginPsX, psx);
-        if (gViewOriginPsY > 0.0 && viewScaleChanged(gViewOriginPsY, psy))
-            originY = viewOriginAtScale(gViewAnchorY, gViewOriginY, gViewOriginPsY, psy);
-        x = originX + marginX;
-        y = originY + marginY;
     }
+    // Mode 0 deliberately stays at (marginX, marginY): canonical image
+    // coordinates, independent of the pointer and of viewer pan/zoom data.
 
     if (gControllerPos != 0) {
         // Shape-relative anchors stay inside the frame when it is known.
@@ -562,6 +474,7 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts,
         return false;
     }
     gToolbarLayout = layout;
+    gToolbarLayoutValid = true;
     gBtnUnitX = layout.unitX;
     gBtnUnitY = layout.unitY;
     for (int i = 0; i < kToolbarButtonCount; ++i)
@@ -977,6 +890,8 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
             gOverlayStates.find(gSelectedInstance) == gOverlayStates.end())
             gSelectedInstance = inst;
         const bool canvasSelected = gSelectedInstance == inst;
+        if (!canvasSelected)
+            gToolbarLayoutValid = false;
 
         if (!loadPolygonParam(inArgs, inst)) {
             logLine("draw: could not load effect parameters");
@@ -985,8 +900,8 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         }
         static unsigned long uiDrawSequence = 0;
         if (!canvasSelected || (uiDrawSequence++ % 30 == 0))
-            uiLog("ui: draw instance=%p selected=%p canvas=%d ctx=%p points=%zu track=%d originValid=%d toolbar=%s",
-                  inst, gSelectedInstance, canvasSelected, ctx, gPoints.size(), gTrackActive, gViewOriginValid,
+            uiLog("ui: draw instance=%p selected=%p canvas=%d ctx=%p points=%zu track=%d layoutValid=%d toolbar=%s",
+                  inst, gSelectedInstance, canvasSelected, ctx, gPoints.size(), gTrackActive, gToolbarLayoutValid,
                   canvasSelected ? "requested" : "suppressed-selection");
 
         // Shape keyframes in use: show the animated outline only. Picking Custom in the Shape dropdown
@@ -1022,15 +937,14 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         // Draw the shape where the render puts it. The guard moves the points now and
         // moves them back automatically when Draw ends, at any return.
         struct ShiftGuard {
-            OverlayStateGuard &guard;
-            OverlayState saved;
-            explicit ShiftGuard(OverlayStateGuard &g) : guard(g), saved(gState)
+            std::vector<OfxPointD> savedPoints;
+            ShiftGuard() : savedPoints(gPoints)
             {
                 for (OfxPointD &p : gPoints)
                     p = shapeToDisplay(p);
             }
-            ~ShiftGuard() { guard.restoreState(saved); }
-        } shiftGuard(stateGuard);
+            ~ShiftGuard() { gPoints = savedPoints; }
+        } shiftGuard;
 
         OfxRGBAColourF cyan = { 0.0f, 1.0f, 1.0f, 1.0f };
 
@@ -1192,7 +1106,6 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
 
     // ------------------------------------------------------------- PenDown
     if (strcmp(action, kOfxInteractActionPenDown) == 0) {
-        cacheViewOrigin(inArgs, true);
         if (!loadPolygonParam(inArgs, inst)) {
             uiLog("ui: penDown parameter load failed instance=%p", inst);
             return kOfxStatReplyDefault;
@@ -1209,6 +1122,9 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 1, &penArr[1]);
         gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &scale[0]);
         gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &scale[1]);
+        int viewport[2] = { -1, -1 };
+        gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 0, &viewport[0]);
+        gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 1, &viewport[1]);
         OfxPointD rawPen{ penArr[0], penArr[1] };
         OfxPointD pen = displayToShape(rawPen);   // shape space
         // Hit-test in display space, exactly where the handles are drawn.
@@ -1217,8 +1133,8 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         for (OfxPointD &p : dispPoints)
             p = shapeToDisplay(p);
 
-        uiLog("ui: penDown instance=%p pen=(%.3f,%.3f) scale=(%.6f,%.6f) points=%zu track=%d",
-              inst, rawPen.x, rawPen.y, scale[0], scale[1], gPoints.size(), gTrackActive);
+        uiLog("ui: penDown instance=%p pen=(%.3f,%.3f) viewport=(%d,%d) scale=(%.6f,%.6f) points=%zu track=%d",
+              inst, rawPen.x, rawPen.y, viewport[0], viewport[1], scale[0], scale[1], gPoints.size(), gTrackActive);
         gDragIndex = -1;
         endDrag();
 
@@ -1231,8 +1147,19 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
                 ? trackOutlineDisplay() : dispPoints;
             OverlayRect rects[kToolbarButtonCount] = {};
             OverlayRect panel = {};
-            const bool haveLayout = overlayButtonRects(toolbarPoints, scale[0], scale[1],
-                                                       rects, &panel);
+            // Use the layout from the last Draw whenever one exists. A pen
+            // event can arrive before the next redraw after a zoom or edit;
+            // recomputing here would hit-test a different toolbar than the
+            // one the user actually clicked.
+            bool haveLayout = gToolbarLayoutValid;
+            if (haveLayout) {
+                panel = gToolbarLayout.panel;
+                for (int i = 0; i < kToolbarButtonCount; ++i)
+                    rects[i] = gToolbarLayout.buttons[i];
+            } else {
+                haveLayout = overlayButtonRects(toolbarPoints, scale[0], scale[1],
+                                                rects, &panel);
+            }
             const int button = haveLayout
                 ? barry_toolbar::buttonAt(gToolbarLayout, rawPen.x, rawPen.y) : -1;
             uiLog("ui: toolbar hit test layout=%d button=%d pen=(%.3f,%.3f) panel=(%.2f,%.2f)-(%.2f,%.2f)",
@@ -1241,6 +1168,8 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
             if (button >= 0) {
                 void *buttonInst = nullptr;
                 gPropHost->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &buttonInst);
+                if (!buttonInst)
+                    buttonInst = const_cast<void *>(inst);
                 if (buttonInst) {
                     OfxParamSetHandle buttonParams = nullptr;
                     gEffectHost->getParamSet((OfxImageEffectHandle) buttonInst, &buttonParams);
@@ -1524,13 +1453,9 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
 
     // ----------------------------------------------------------- PenMotion
     if (strcmp(action, kOfxInteractActionPenMotion) == 0) {
-        // Relearn while the viewer is being moved; freeze it during a shape
-        // gesture so the toolbar remains stationary until PenUp.
-        cacheViewOrigin(inArgs, gDragMode == DM_None && gDragIndex < 0);
         static unsigned long uiMotionSequence = 0;
         if (uiMotionSequence++ % 20 == 0)
-            uiLog("ui: penMotion drag=%d index=%d originValid=%d origin=(%.3f,%.3f)",
-                  gDragMode, gDragIndex, gViewOriginValid, gViewOriginX, gViewOriginY);
+            uiLog("ui: penMotion drag=%d index=%d", gDragMode, gDragIndex);
         if (gDragMode == DM_None && gDragIndex < 0)
             return kOfxStatReplyDefault;
 
@@ -1724,7 +1649,6 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
     // --------------------------------------------------------------- PenUp
     if (strcmp(action, kOfxInteractActionPenUp) == 0) {
         uiLog("ui: penUp drag=%d index=%d", gDragMode, gDragIndex);
-        cacheViewOrigin(inArgs, true);
         const bool wasDragging = gDragMode != DM_None || gDragIndex >= 0;
         // Always clear the local gesture, even if the host delivered PenUp
         // after a focus change. A stale drag would otherwise hide the UI on
