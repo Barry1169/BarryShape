@@ -91,8 +91,9 @@ const Rule kRules[] = {
     { pname::kStrokeOpacity, [](const UiState &s) { return s.strokeOn; } },
     // Corner radii folder
     { pname::kRadiiGroup,   [](const UiState &s) { return s.perCorner && s.hasPoints; } },
-    // The old Edge edit checkbox is still read by Overlay for old projects,
-    // but the new Crop mode is the single visible UI for that behaviour.
+    // Legacy Crop/Edge values are still read by Overlay for old projects,
+    // but neither mode has a visible Inspector or viewer-toolbar control.
+    { pname::kCropMode, [](const UiState &) { return false; } },
     { pname::kEdgeEditMode, [](const UiState &) { return false; } },
 };
 

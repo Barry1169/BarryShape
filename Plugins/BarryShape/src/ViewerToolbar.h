@@ -7,9 +7,9 @@
 
 namespace barry_toolbar {
 
-constexpr int kColumns = 4;
+constexpr int kColumns = 3;
 constexpr int kRows = 1;
-constexpr int kButtonCount = 4;
+constexpr int kButtonCount = 3;
 constexpr double kCellWidth = 96.0;
 constexpr double kCompactCellWidth = 36.0;
 constexpr double kCellHeight = 36.0;
@@ -33,15 +33,14 @@ struct Layout {
 enum ToolbarAction {
     ActionNone = -1,
     ActionResize = 0,
-    ActionCrop = 1,
-    ActionAddPoint = 2,
-    ActionGuides = 3
+    ActionAddPoint = 1,
+    ActionGuides = 2
 };
 
 inline const char *label(int index)
 {
     static const char *names[kButtonCount] = {
-        "RESIZE", "CROP", "ADD PT", "GUIDES"
+        "RESIZE", "ADD PT", "GUIDES"
     };
     return index >= 0 && index < kButtonCount ? names[index] : "";
 }
@@ -49,7 +48,7 @@ inline const char *label(int index)
 inline const char *shortLabel(int index)
 {
     static const char *names[kButtonCount] = {
-        "R", "C", "+", "G"
+        "R", "+", "G"
     };
     return index >= 0 && index < kButtonCount ? names[index] : "";
 }

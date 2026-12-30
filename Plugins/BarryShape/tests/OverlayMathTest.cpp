@@ -288,7 +288,7 @@ int main()
               near(x, 20.0) && near(y, 28.0));
     }
 
-    // The visible CROP action replaces EDGE without breaking old projects.
+    // Legacy Crop/Edge values retain their editing behaviour for old projects.
     check("legacy Edge still enables independent edge dragging",
           edgeEditActive(false, false, true));
     check("ADD PT overrides a saved legacy Edge value",
@@ -324,6 +324,46 @@ int main()
               nearestEdgeInsertion(line, Pt{ 5, 2 }, 3.0, insertion) &&
               insertion.insertAt == 1 && near(insertion.point.x, 5.0) &&
               near(insertion.point.y, 0.0));
+    }
+
+    // Point dragging snaps to pixels and then to nearby horizontal/vertical
+    // guides without locking both axes at a corner.
+    {
+        std::vector<Pt> square = { { 0, 0 }, { 10, 0 }, { 10, 10 }, { 0, 10 } };
+        Pt snapped = snapPointToPixelGrid(Pt{ 5.2, 2.2 }, 1.0, 1.0);
+        check("point drag snaps to whole pixels", same(snapped, Pt{ 5, 2 }));
+        snapped = snapPointToPixelGrid(Pt{ 5.2, 2.2 }, 0.5, 0.25);
+        check("pixel snapping respects non-uniform scale",
+              same(snapped, Pt{ 5, 2.25 }));
+        snapped = snapPointToPixelGrid(Pt{ 105.45, 202.95 }, 1.0, 1.0, 100.25, 200.75);
+        check("pixel grid follows the viewer origin",
+              same(snapped, Pt{ 105.25, 202.75 }));
+        snapped = snapPointToGuides(square, 1, Pt{ 12, 0.6 }, 1.0, 1.0, 2.0);
+        check("nearby horizontal guide keeps the edge horizontal",
+              same(snapped, Pt{ 12, 0 }));
+        snapped = snapPointToGuides(square, 1, Pt{ 9.4, 5 }, 1.0, 1.0, 2.0);
+        check("nearby vertical guide keeps the edge vertical",
+              same(snapped, Pt{ 10, 5 }));
+        snapped = snapPointToGuides(square, 1, Pt{ 5.2, 5.2 }, 1.0, 1.0, 2.0);
+        check("distant point only snaps to the pixel grid",
+              same(snapped, Pt{ 5, 5 }));
+        snapped = snapPointToGuides(square, 1, Pt{ 12, 12 }, 1.0, 1.0, 2.0);
+        check("corner snap changes only one axis", same(snapped, Pt{ 10, 12 }));
+        snapped = snapPointToGuides(square, 2, Pt{ 12, 12 }, 1.0, 1.0, 2.0);
+        check("opposite corner also changes only one axis", same(snapped, Pt{ 12, 10 }));
+        std::vector<Pt> offsetSquare = {
+            { 0.25, 0.5 }, { 10.25, 0.5 }, { 10.25, 10.5 }, { 0.25, 10.5 }
+        };
+        snapped = snapPointToGuides(offsetSquare, 1, Pt{ 10.4, 5 }, 1.0, 1.0, 2.0);
+        check("exact guide wins over the pixel-rounded axis",
+              same(snapped, Pt{ 10.25, 5 }));
+        std::vector<Pt> line = { { 0, 0 }, { 10, 0 } };
+        snapped = snapPointToGuides(line, 1, Pt{ 12, 0.6 }, 1.0, 1.0, 2.0);
+        check("two-point drag uses the available guide",
+              same(snapped, Pt{ 12, 0 }));
+        snapped = snapPointToPixelGrid(Pt{ 5.2, 2.2 }, 0.0, 1.0);
+        check("invalid pixel scale leaves the point unchanged",
+              same(snapped, Pt{ 5.2, 2.2 }));
     }
 
     std::printf("%d checks, %d failures\n", checks, failures);

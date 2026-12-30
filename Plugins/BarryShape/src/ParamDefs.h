@@ -101,13 +101,13 @@ constexpr const char *kMorphFlip = "morphFlip";
 constexpr const char *kViewerGroup = "viewerGroup";
 // The canvas modes are stored as booleans so existing projects keep their
 // values. Resize defaults on; Add Point is opt-in so normal transform drags
-// do not accidentally edit the polygon. Crop and Add Point are mutually
-// exclusive in the viewer; the hidden Edge value remains for old projects.
+// do not accidentally edit the polygon. Legacy Crop/Edge values remain hidden
+// for saved-project compatibility and never override Add Point.
 constexpr const char *kResizeMode = "resizeMode";
-constexpr const char *kCropMode = "cropMode";
+constexpr const char *kCropMode = "cropMode"; // legacy, hidden in the UI
 constexpr const char *kAddPointMode = "addPointMode";
-// Legacy Edge edit mode remains readable for old projects. New UI uses
-// Crop mode; the old parameter is hidden at runtime, not deleted.
+// Legacy Edge edit mode remains readable for old projects. Both legacy
+// Crop/Edge parameters are hidden at runtime, not deleted.
 constexpr const char *kEdgeEditMode = "edgeEditMode";
 constexpr const char *kLockProportions = "lockProportions";
 constexpr const char *kShowHandles = "showHandles";

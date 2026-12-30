@@ -132,11 +132,99 @@ static inline bool viewerProjectionConsistentWithReportedScale(const ViewerProje
     return std::fabs(densityX - densityY) <= tolerance;
 }
 
-// CROP and the hidden legacy Edge parameter perform the same operation.
-// ADD PT has priority when an old project has more than one mode enabled.
+// Legacy Crop and Edge parameters perform the same operation. ADD PT has
+// priority when an old project has more than one mode enabled.
 static inline bool edgeEditActive(bool addPointMode, bool cropMode, bool legacyEdgeMode)
 {
     return !addPointMode && (cropMode || legacyEdgeMode);
+}
+
+// Snap a display-space point to the viewer's pixel grid. PixelScale is the
+// number of canonical display units in one screen pixel. Origin defaults to
+// canonical zero; a cached viewer projection can supply its actual origin.
+template <class P>
+static inline P snapPointToPixelGrid(const P &point, double pixelScaleX, double pixelScaleY,
+                                     double originX = 0.0, double originY = 0.0)
+{
+    P out = point;
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) ||
+        !std::isfinite(pixelScaleX) || !std::isfinite(pixelScaleY) ||
+        !std::isfinite(originX) || !std::isfinite(originY) ||
+        pixelScaleX <= 0.0 || pixelScaleY <= 0.0)
+        return out;
+    // Anchor the grid to the viewer origin, not to canonical coordinate zero;
+    // otherwise panning the viewer would move the snapping grid.
+    const double x = originX + std::round((point.x - originX) / pixelScaleX) * pixelScaleX;
+    const double y = originY + std::round((point.y - originY) / pixelScaleY) * pixelScaleY;
+    if (std::isfinite(x)) out.x = x;
+    if (std::isfinite(y)) out.y = y;
+    return out;
+}
+
+// Snap a dragged point to nearby horizontal/vertical guides through its
+// neighboring vertices. At most one axis is changed: snapping both axes at a
+// rectangle corner would prevent the corner from moving at all.
+template <class P>
+static inline P snapPointToGuides(const std::vector<P> &points, std::size_t index,
+                                  const P &cursor, double pixelScaleX, double pixelScaleY,
+                                  double guideDistance, double originX = 0.0, double originY = 0.0)
+{
+    P target = snapPointToPixelGrid(cursor, pixelScaleX, pixelScaleY, originX, originY);
+    if (points.size() < 2 || index >= points.size() ||
+        !std::isfinite(target.x) || !std::isfinite(target.y) ||
+        !std::isfinite(guideDistance) || guideDistance < 0.0)
+        return target;
+    const P &original = points[index];
+    if (!std::isfinite(original.x) || !std::isfinite(original.y))
+        return target;
+
+    struct Candidate {
+        int axis = 0; // 0 locks X to a vertical guide; 1 locks Y to a horizontal guide
+        double value = 0.0;
+        double distance = 0.0;
+    };
+    bool haveCandidate = false;
+    Candidate best;
+    const double epsilon = 1e-9 * std::max(1.0, guideDistance);
+    auto consider = [&](int axis, double value) {
+        if (!std::isfinite(value))
+            return;
+        // The threshold is measured from the actual cursor, before pixel
+        // rounding; the rounded target is used for the other, unsnapped axis.
+        const double distance = axis == 0 ? std::fabs(cursor.x - value)
+                                          : std::fabs(cursor.y - value);
+        if (!std::isfinite(distance) || distance > guideDistance)
+            return;
+        Candidate candidate{ axis, value, distance };
+        if (!haveCandidate || distance < best.distance - epsilon) {
+            best = candidate;
+            haveCandidate = true;
+            return;
+        }
+        if (std::fabs(distance - best.distance) <= epsilon && axis != best.axis) {
+            // For a tie, preserve the edge suggested by the drag direction:
+            // horizontal movement prefers a horizontal guide (lock Y).
+            const bool preferLockY = std::fabs(target.x - original.x) >=
+                                     std::fabs(target.y - original.y);
+            if ((axis == 1 && preferLockY) || (axis == 0 && !preferLockY))
+                best = candidate;
+        }
+    };
+
+    const std::size_t n = points.size();
+    const std::size_t neighbors[2] = { (index + n - 1) % n, (index + 1) % n };
+    for (std::size_t neighbor : neighbors) {
+        const P &point = points[neighbor];
+        if (!std::isfinite(point.x) || !std::isfinite(point.y))
+            continue;
+        consider(0, point.x);
+        consider(1, point.y);
+    }
+    if (haveCandidate) {
+        if (best.axis == 0) target.x = best.value;
+        else                target.y = best.value;
+    }
+    return target;
 }
 
 // A possible new vertex on a polygon edge. insertAt is the position at which

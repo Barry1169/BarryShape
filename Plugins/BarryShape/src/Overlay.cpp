@@ -14,6 +14,7 @@
 #include <windows.h>
 #endif
 #include "Overlay.h"
+#include "ofxKeySyms.h"
 #include "ParamDefs.h"
 #include "ParamValues.h"
 #include "ShapeData.h"
@@ -77,6 +78,9 @@ struct OverlayState {
     int    gHoverInsertEdge = -1;                      // hovered polygon edge
     OfxPointD gHoverInsertShape = { 0.0, 0.0 };        // preview in shape space
     OfxPointD gHoverInsertRaw = { 0.0, 0.0 };          // last cursor position in display space
+    int    gHoverPointIndex = -1;                      // existing point under the cursor
+    bool   gShiftToggleArmed = false;                  // Shift pressed without a drag
+    bool   gShiftToggleUsed = false;                   // Shift used by a click/drag
 
     // What a drag grabbed (set on PenDown, used on PenMotion until PenUp).
     DragMode gDragMode = DM_None;
@@ -112,6 +116,8 @@ static void cancelDrag(OverlayState &state)
     state.gDragMode = DM_None;
     state.gDragIndex = -1;
     state.gDragEdge = -1;
+    state.gShiftToggleArmed = false;
+    state.gShiftToggleUsed = false;
 }
 
 #define gDragIndex (gState.gDragIndex)
@@ -151,6 +157,9 @@ static void cancelDrag(OverlayState &state)
 #define gHoverInsertEdge (gState.gHoverInsertEdge)
 #define gHoverInsertShape (gState.gHoverInsertShape)
 #define gHoverInsertRaw (gState.gHoverInsertRaw)
+#define gHoverPointIndex (gState.gHoverPointIndex)
+#define gShiftToggleArmed (gState.gShiftToggleArmed)
+#define gShiftToggleUsed (gState.gShiftToggleUsed)
 #define gDragMode (gState.gDragMode)
 #define gDragEdge (gState.gDragEdge)
 #define gDragStartShape (gState.gDragStartShape)
@@ -185,6 +194,7 @@ static void clearHoverInsertion()
     gHoverInsertEdge = -1;
     gHoverInsertShape = OfxPointD{ 0.0, 0.0 };
     gHoverInsertRaw = OfxPointD{ 0.0, 0.0 };
+    gHoverPointIndex = -1;
 }
 
 // UI diagnostics use the same host log as the rest of the plugin. Keep the
@@ -253,10 +263,39 @@ static void requestOverlayRedraw(const void *handle)
 
 static void clearHoverInsertionAndRedraw(const void *handle)
 {
-    const bool hadHover = gHoverInsertValid;
+    const bool hadHover = gHoverInsertValid || gHoverPointIndex >= 0;
     clearHoverInsertion();
     if (hadHover)
         requestOverlayRedraw(handle);
+}
+
+// Toggle ADD PT through the same parameter path as the toolbar. Legacy Crop
+// and Edge values are cleared so they cannot take precedence over the new mode.
+static bool toggleAddPointMode(const void *inst, OfxPropertySetHandle inArgs,
+                               const void *handle)
+{
+    if (!inst || !gEffectHost || !gParamHost || !gPropHost)
+        return false;
+    OfxParamSetHandle paramSet = nullptr;
+    gEffectHost->getParamSet((OfxImageEffectHandle) inst, &paramSet);
+    if (!paramSet)
+        return false;
+    double time = 0.0;
+    gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+    const ParamValues values(paramSet, time);
+    const bool next = !values.getBool(pname::kAddPointMode, gAddPointMode);
+    gParamHost->paramEditBegin(paramSet, "Toggle Add Point");
+    values.setBool(pname::kAddPointMode, next);
+    values.setBool(pname::kCropMode, false);
+    values.setBool(pname::kEdgeEditMode, false);
+    gParamHost->paramEditEnd(paramSet);
+    gAddPointMode = next;
+    gCropMode = false;
+    gEdgeEditMode = false;
+    clearHoverInsertion();
+    requestOverlayRedraw(handle);
+    uiLog("ui: shift toggled add point=%d", next ? 1 : 0);
+    return true;
 }
 
 } // namespace
@@ -360,6 +399,18 @@ static OfxPointD displayToShapeDragged(const OfxPointD &d)
     transform.rotationCos = gDragRotCos0;
     transform.rotationSin = gDragRotSin0;
     return displayToShapePoint(d, transform);
+}
+
+// Forward transform matching displayToShapeDragged, used to snap neighboring
+// points in the same display space as the cursor.
+static OfxPointD shapeToDisplayDragged(const OfxPointD &p)
+{
+    const double sx = gDragScaleX0 != 0.0 ? gDragScaleX0 : 1.0;
+    const double sy = gDragScaleY0 != 0.0 ? gDragScaleY0 : 1.0;
+    const double dx = (p.x - gDragCenX0) * sx;
+    const double dy = (p.y - gDragCenY0) * sy;
+    return OfxPointD{ gDragCenX0 + dx * gDragRotCos0 - dy * gDragRotSin0 + gDragOffX0,
+                      gDragCenY0 + dx * gDragRotSin0 + dy * gDragRotCos0 + gDragOffY0 };
 }
 
 struct BBox { double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0; bool valid = false; };
@@ -750,12 +801,12 @@ static void drawSquareHandle(OfxDrawContextHandle ctx, const OfxPointD &c, doubl
 }
 
 // Toolbar rectangles use canonical display coordinates. Drawing and hit-testing
-// consume the same four-control layout.
+// consume the same three-control layout.
 using OverlayRect = barry_toolbar::Rect;
 constexpr int kToolbarButtonCount = barry_toolbar::kButtonCount;
 constexpr float kGuideLineWidth = 2.0f;
 
-// The control box is one row of four 96x36-pixel cells. A validated GL
+// The control box is one row of three 96x36-pixel cells. A validated GL
 // projection puts its origin at the actual viewer bottom-left plus an
 // eight-screen-pixel margin. Without a compatible GL viewport, use the
 // canonical image bottom-left as a safe fallback. The old shape-relative
@@ -890,7 +941,7 @@ static void drawButtonText(OfxDrawContextHandle ctx, const char *label, const Ov
     }
 }
 
-// Draw the four real viewer controls. LOCK proportions and button-name
+// Draw the three real viewer controls. LOCK proportions and button-name
 // preferences remain Inspector options, not additional screen buttons.
 static void drawOverlayButtons(OfxDrawContextHandle ctx,
                                const OverlayRect r[kToolbarButtonCount],
@@ -907,7 +958,7 @@ static void drawOverlayButtons(OfxDrawContextHandle ctx,
         overlayDraw(ctx, kOfxDrawPrimitiveRectangle, panelCorners, 2);
     }
     const bool on[kToolbarButtonCount] = {
-        gResizeMode, cropActive(), gAddPointMode, gShowHandles
+        gResizeMode, gAddPointMode, gShowHandles
     };
     const float op = (float) std::max(0.2, std::min(1.0, gControllerOpacity / 100.0));
     OfxRGBAColourF white  = { 1.00f, 1.00f, 1.00f, op };
@@ -939,8 +990,9 @@ static void drawOverlayButtons(OfxDrawContextHandle ctx,
               panel->x0, panel->y0, panel->x1, panel->y1, kToolbarButtonCount);
 }
 
-// One control point: a small filled dot (white; orange while dragged).
-static void drawPointMarker(OfxDrawContextHandle ctx, const OfxPointD &c, double rx, double ry, bool active)
+// One control point: white normally, yellow on hover, orange while dragged.
+static void drawPointMarker(OfxDrawContextHandle ctx, const OfxPointD &c, double rx, double ry,
+                            bool active, bool hover)
 {
     OfxPointD perim[8];
     for (int i = 0; i < 8; ++i) {
@@ -950,11 +1002,13 @@ static void drawPointMarker(OfxDrawContextHandle ctx, const OfxPointD &c, double
     }
     OfxRGBAColourF fill  = { 1.0f, 1.0f, 1.0f, 0.95f };
     OfxRGBAColourF fillA = { 1.0f, 0.62f, 0.0f, 1.0f };
+    OfxRGBAColourF fillH = { 1.0f, 0.80f, 0.10f, 1.0f };
     OfxRGBAColourF rim   = { 0.62f, 0.64f, 0.68f, 1.0f };
     OfxRGBAColourF rimA  = { 0.25f, 0.12f, 0.0f, 1.0f };
-    overlaySetColour(ctx, active ? &fillA : &fill);
+    OfxRGBAColourF rimH  = { 0.25f, 0.18f, 0.0f, 1.0f };
+    overlaySetColour(ctx, active ? &fillA : (hover ? &fillH : &fill));
     overlayDraw(ctx, kOfxDrawPrimitivePolygon, perim, 8);
-    overlaySetColour(ctx, active ? &rimA : &rim);
+    overlaySetColour(ctx, active ? &rimA : (hover ? &rimH : &rim));
     overlaySetLineWidth(ctx, kGuideLineWidth);
     overlayDraw(ctx, kOfxDrawPrimitiveLineLoop, perim, 8);
 }
@@ -1097,7 +1151,7 @@ static bool loadPolygonParam(OfxPropertySetHandle inArgs, const void *inst)
     return true;
 }
 
-// Update the ADD PT hover preview from the same display-space polygons used
+// Update point/edge hover feedback from the same display-space polygons used
 // by PenDown. Returns true when the host needs a redraw to show/hide/move it.
 static bool updateHoverInsertion(const std::vector<OfxPointD> &dispPoints,
                                  const OfxPointD &rawPen,
@@ -1107,35 +1161,45 @@ static bool updateHoverInsertion(const std::vector<OfxPointD> &dispPoints,
     const std::size_t oldAt = gHoverInsertAt;
     const int oldEdge = gHoverInsertEdge;
     const OfxPointD oldShape = gHoverInsertShape;
+    const int oldPointIndex = gHoverPointIndex;
     clearHoverInsertion();
 
-    if (!gAddPointMode || gTrackActive || dispPoints.size() < 2 ||
-        dispPoints.size() >= kMaxPts || gSlots.size() >= kMaxPts)
-        return oldValid;
+    const bool changed = oldValid || oldPointIndex >= 0;
+    gHoverInsertRaw = rawPen;
+    if (gTrackActive || dispPoints.empty())
+        return changed;
 
-    // If the cursor is over an existing vertex, PenDown will drag that vertex
-    // rather than insert a new one, so do not show an insertion preview there.
-    const double pointRadiusX = 10.0 * std::max(scaleX, 1e-9);
-    const double pointRadiusY = 10.0 * std::max(scaleY, 1e-9);
-    for (const OfxPointD &point : dispPoints) {
-        const double dx = (point.x - rawPen.x) / pointRadiusX;
-        const double dy = (point.y - rawPen.y) / pointRadiusY;
-        if (dx * dx + dy * dy <= 1.0)
-            return oldValid;
+    // Existing vertices take precedence over edge insertion. Besides showing
+    // the insertion preview only when appropriate, this gives the point its
+    // own hover colour in every point-editing mode.
+    if (pointEditMode()) {
+        const double pointRadiusX = 10.0 * std::max(scaleX, 1e-9);
+        const double pointRadiusY = 10.0 * std::max(scaleY, 1e-9);
+        for (std::size_t i = 0; i < dispPoints.size(); ++i) {
+            const double dx = (dispPoints[i].x - rawPen.x) / pointRadiusX;
+            const double dy = (dispPoints[i].y - rawPen.y) / pointRadiusY;
+            if (dx * dx + dy * dy <= 1.0) {
+                gHoverPointIndex = (int) i;
+                return changed || oldPointIndex != gHoverPointIndex;
+            }
+        }
     }
+
+    if (!gAddPointMode || dispPoints.size() < 2 ||
+        dispPoints.size() >= kMaxPts || gSlots.size() >= kMaxPts)
+        return changed;
 
     const double radius = 12.0 * std::max(scaleX, scaleY);
     EdgeInsertion<OfxPointD> insertion;
     if (!nearestEdgeInsertion(dispPoints, rawPen, radius, insertion))
-        return oldValid;
+        return changed;
 
     const OfxPointD shapePoint = displayToShape(insertion.point);
     gHoverInsertValid = true;
     gHoverInsertAt = insertion.insertAt;
     gHoverInsertEdge = (int) insertion.edge;
     gHoverInsertShape = shapePoint;
-    gHoverInsertRaw = rawPen;
-    return !oldValid || oldAt != gHoverInsertAt || oldEdge != gHoverInsertEdge ||
+    return changed || !oldValid || oldAt != gHoverInsertAt || oldEdge != gHoverInsertEdge ||
            std::fabs(oldShape.x - shapePoint.x) > 1e-9 ||
            std::fabs(oldShape.y - shapePoint.y) > 1e-9;
 }
@@ -1193,6 +1257,8 @@ static OfxStatus overlayMainImpl(const char *action, const void *handle,
         if (!inst) return kOfxStatReplyDefault;
         uiLog("ui: gain focus instance=%p", inst);
         selectOverlayInstance(inst);
+        gShiftToggleArmed = false;
+        gShiftToggleUsed = false;
         clearHoverInsertionAndRedraw(handle);
         return kOfxStatOK;
     }
@@ -1203,8 +1269,52 @@ static OfxStatus overlayMainImpl(const char *action, const void *handle,
         uiLog("ui: lose focus instance=%p selected=%p", inst, gSelectedInstance);
         if (gSelectedInstance == inst)
             cancelDrag(gState);
+        gShiftToggleArmed = false;
+        gShiftToggleUsed = false;
         clearHoverInsertionAndRedraw(handle);
         return kOfxStatOK;
+    }
+
+    // A tap of Shift toggles ADD PT on release. If Shift was used for a
+    // click or drag, the tap is consumed instead so existing Shift modifiers
+    // (axis constraints, proportional resize, rotation snapping, and
+    // Shift+click append) keep their original behaviour.
+    if (strcmp(action, kOfxInteractActionKeyDown) == 0 ||
+        strcmp(action, kOfxInteractActionKeyRepeat) == 0 ||
+        strcmp(action, kOfxInteractActionKeyUp) == 0) {
+        int keySym = 0;
+        gPropHost->propGetInt(inArgs, kOfxPropKeySym, 0, &keySym);
+        bool shiftKey = keySym == kOfxKey_Shift_L || keySym == kOfxKey_Shift_R;
+#if defined(_WIN32)
+        shiftKey = shiftKey || keySym == VK_SHIFT || keySym == VK_LSHIFT || keySym == VK_RSHIFT;
+#endif
+        if (!shiftKey)
+            return kOfxStatReplyDefault;
+
+        if (strcmp(action, kOfxInteractActionKeyDown) == 0) {
+            if (gDragMode != DM_None || gDragIndex >= 0) {
+                // Shift pressed during an existing drag is a modifier, not a
+                // request to toggle the editing mode.
+                gShiftToggleArmed = false;
+                gShiftToggleUsed = true;
+            } else if (!gShiftToggleArmed) {
+                gShiftToggleArmed = true;
+                gShiftToggleUsed = false;
+            }
+            return kOfxStatReplyDefault;
+        }
+        if (strcmp(action, kOfxInteractActionKeyRepeat) == 0)
+            return kOfxStatReplyDefault;
+
+        const bool toggle = gShiftToggleArmed && !gShiftToggleUsed &&
+                            gDragMode == DM_None && gDragIndex < 0;
+        gShiftToggleArmed = false;
+        gShiftToggleUsed = false;
+        if (toggle)
+            (void) toggleAddPointMode(inst, inArgs, handle);
+        // Do not trap the modifier event: Resolve still needs the key-up to
+        // clear its own Shift state for subsequent drags.
+        return kOfxStatReplyDefault;
     }
 
     // ---------------------------------------------------------------- Draw
@@ -1246,14 +1356,15 @@ static OfxStatus overlayMainImpl(const char *action, const void *handle,
         }
         // A redraw can be caused by an Inspector edit rather than PenMotion.
         // Recompute an existing preview from the latest geometry and cursor.
-        if (gAddPointMode && !gTrackActive && gHoverInsertValid) {
+        if (pointEditMode() && !gTrackActive &&
+            (gHoverInsertValid || gHoverPointIndex >= 0)) {
             const OfxPointD hoverRaw = gHoverInsertRaw;
             std::vector<OfxPointD> hoverPoints = gPoints;
             for (OfxPointD &point : hoverPoints)
                 point = shapeToDisplay(point);
             updateHoverInsertion(hoverPoints, hoverRaw, viewScale[0], viewScale[1]);
         }
-        if (!gAddPointMode || gTrackActive)
+        if (!pointEditMode() || gTrackActive)
             clearHoverInsertion();
         static unsigned long uiDrawSequence = 0;
         if (!canvasSelected || (uiDrawSequence++ % 30 == 0))
@@ -1420,7 +1531,7 @@ static OfxStatus overlayMainImpl(const char *action, const void *handle,
         if (canvasSelected && pointEditMode()) {
             for (size_t i = 0; i < gPoints.size(); ++i)
                 drawPointMarker(ctx, gPoints[i], 5.0 * pscale[0], 5.0 * pscale[1],
-                                gDragIndex == (int) i);
+                                gDragIndex == (int) i, gHoverPointIndex == (int) i);
         }
 
         if (canvasSelected && gAddPointMode && gHoverInsertValid) {
@@ -1452,6 +1563,8 @@ static OfxStatus overlayMainImpl(const char *action, const void *handle,
         // do not swallow the first drag while Resolve is changing focus: that
         // makes the shape feel as though it vanished or ignores the click.
         if (inst) selectOverlayInstance(inst);
+        if (gShiftToggleArmed)
+            gShiftToggleUsed = true;
 
         double penArr[2] = { 0.0, 0.0 };
         double scale[2] = { 1.0, 1.0 };
@@ -1476,7 +1589,7 @@ static OfxStatus overlayMainImpl(const char *action, const void *handle,
 
         // ---- 0) On-screen control box ------------------------------------
         // Draw caches the shared layout; PenDown reuses that exact geometry.
-        // All four buttons toggle Inspector parameters without starting a drag.
+        // All three buttons toggle Inspector parameters without starting a drag.
         {
             // Like BarryBgRemover, reuse the cached geometry from the last
             // Draw. PenDown must not rebuild or rescale a toolbar that the
@@ -1514,14 +1627,6 @@ static OfxStatus overlayMainImpl(const char *action, const void *handle,
                         case barry_toolbar::ActionResize:
                             setMode(pname::kResizeMode, gResizeMode, !gResizeMode);
                             break;
-                        case barry_toolbar::ActionCrop: {
-                            const bool next = !cropActive();
-                            setMode(pname::kCropMode, gCropMode, next);
-                            setMode(pname::kEdgeEditMode, gEdgeEditMode, false);
-                            if (next)
-                                setMode(pname::kAddPointMode, gAddPointMode, false);
-                            break;
-                        }
                         case barry_toolbar::ActionAddPoint: {
                             const bool next = !gAddPointMode;
                             setMode(pname::kAddPointMode, gAddPointMode, next);
@@ -1794,7 +1899,7 @@ static OfxStatus overlayMainImpl(const char *action, const void *handle,
             gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 0, &hoverPen[0]);
             gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 1, &hoverPen[1]);
             const OfxPointD hoverRaw{ hoverPen[0], hoverPen[1] };
-            if (!gAddPointMode) {
+            if (!pointEditMode()) {
                 clearHoverInsertionAndRedraw(handle);
                 return kOfxStatReplyDefault;
             }
@@ -1814,12 +1919,17 @@ static OfxStatus overlayMainImpl(const char *action, const void *handle,
                 requestOverlayRedraw(handle);
             return changed ? kOfxStatOK : kOfxStatReplyDefault;
         }
+        if (gShiftToggleArmed)
+            gShiftToggleUsed = true;
         clearHoverInsertionAndRedraw(handle);
 
         double penArr[2] = { 0.0, 0.0 };
         gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 0, &penArr[0]);
         gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 1, &penArr[1]);
         OfxPointD rawPen{ penArr[0], penArr[1] };
+        double dragScale[2] = { 1.0, 1.0 };
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &dragScale[0]);
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &dragScale[1]);
 
         void *inst = nullptr;
         gPropHost->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &inst);
@@ -1834,10 +1944,42 @@ static OfxStatus overlayMainImpl(const char *action, const void *handle,
         const ParamValues vals(paramSet, t);
 
         if (gDragMode == DM_Point || (gDragMode == DM_None && gDragIndex >= 0)) {
-            // Dragging one control point (the original behaviour).
+            // Dragging one control point. Snap in display space before applying
+            // the captured inverse transform, so the cursor and guides agree.
             if (gDragIndex < 0 || gDragIndex >= (int) gPoints.size() || gDragIndex >= (int) gSlots.size())
                 return kOfxStatReplyDefault;
-            OfxPointD pen = displayToShapeDragged(rawPen);
+            std::vector<OfxPointD> dragDisplayPoints = gDragStartPoints.empty()
+                ? gPoints : gDragStartPoints;
+            if (gDragIndex >= (int) dragDisplayPoints.size())
+                return kOfxStatReplyDefault;
+            for (OfxPointD &point : dragDisplayPoints)
+                point = shapeToDisplayDragged(point);
+            // V1 has the authoritative viewer projection. Use its scale and
+            // origin for screen-pixel snapping when it is available; V2 and
+            // hosts without a valid projection use OFX's PixelScale instead.
+            double snapScaleX = dragScale[0];
+            double snapScaleY = dragScale[1];
+            double snapOriginX = 0.0, snapOriginY = 0.0;
+            if (gViewerProjection.valid &&
+                std::isfinite(gViewerProjection.pixelScaleX) &&
+                std::isfinite(gViewerProjection.pixelScaleY) &&
+                gViewerProjection.pixelScaleX > 0.0 && gViewerProjection.pixelScaleY > 0.0) {
+                snapScaleX = gViewerProjection.pixelScaleX;
+                snapScaleY = gViewerProjection.pixelScaleY;
+                snapOriginX = gViewerProjection.originX;
+                snapOriginY = gViewerProjection.originY;
+            }
+            const bool haveSnapScaleX = std::isfinite(snapScaleX) && snapScaleX > 0.0;
+            const bool haveSnapScaleY = std::isfinite(snapScaleY) && snapScaleY > 0.0;
+            const double guideScaleX = haveSnapScaleX ? snapScaleX
+                : (haveSnapScaleY ? snapScaleY : 1.0);
+            const double guideScaleY = haveSnapScaleY ? snapScaleY
+                : (haveSnapScaleX ? snapScaleX : 1.0);
+            const double guideScale = std::max(guideScaleX, guideScaleY);
+            const OfxPointD displayPen = snapPointToGuides(
+                dragDisplayPoints, (std::size_t) gDragIndex, rawPen,
+                snapScaleX, snapScaleY, 8.0 * guideScale, snapOriginX, snapOriginY);
+            OfxPointD pen = displayToShapeDragged(displayPen);
             gPoints[gDragIndex] = pen;
             writeSlotPoint((OfxImageEffectHandle) inst, inArgs, gSlots[gDragIndex], pen);
             return kOfxStatOK;

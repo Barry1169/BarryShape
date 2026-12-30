@@ -1,4 +1,4 @@
-// Standalone checks for the shared four-control viewer toolbar and its
+// Standalone checks for the shared three-control viewer toolbar and its
 // OpenGL-viewport anchoring. No Resolve or graphics context is required.
 #include <cmath>
 #include <cstdio>
@@ -70,34 +70,34 @@ int main()
     Layout layout;
     check("default layout is valid",
           makeLayout(100.0, 200.0, 0.5, 0.25, 100.0, true, layout));
-    check("four columns and one row", kColumns == 4 && kRows == 1);
-    check("four controls", kButtonCount == 4);
+    check("three columns and one row", kColumns == 3 && kRows == 1);
+    check("three controls", kButtonCount == 3);
     check("x pixel scale is retained", near(layout.unitX, 0.5));
     check("y pixel scale is retained", near(layout.unitY, 0.25));
 
     const Rect expectedLeft{100.0, 200.0, 147.0, 208.5};
-    const Rect expectedRight{244.0, 200.0, 291.0, 208.5};
+    const Rect expectedRight{196.0, 200.0, 243.0, 208.5};
     check("RESIZE is on the left", same(layout.buttons[0], expectedLeft));
-    check("GUIDES is on the right", same(layout.buttons[3], expectedRight));
+    check("GUIDES is on the right", same(layout.buttons[2], expectedRight));
     bool oneRow = true;
     for (int i = 1; i < kButtonCount; ++i)
         oneRow = oneRow && near(layout.buttons[i].y0, layout.buttons[0].y0) &&
                          near(layout.buttons[i].y1, layout.buttons[0].y1);
-    check("all four controls share one row", oneRow);
+    check("all three controls share one row", oneRow);
     check("columns are 48 canonical units apart",
           near(layout.buttons[1].x0 - layout.buttons[0].x0, 48.0));
     check("panel includes the complete row",
-          same(layout.panel, Rect{100.0, 200.0, 292.0, 209.0}));
+          same(layout.panel, Rect{100.0, 200.0, 244.0, 209.0}));
 
     const char *expectedLabels[kButtonCount] = {
-        "RESIZE", "CROP", "ADD PT", "GUIDES"
+        "RESIZE", "ADD PT", "GUIDES"
     };
     bool labelsMatch = true;
     for (int i = 0; i < kButtonCount; ++i)
         labelsMatch = labelsMatch && std::strcmp(label(i), expectedLabels[i]) == 0;
-    check("four labels and their order are preserved", labelsMatch);
+    check("three labels and their order are preserved", labelsMatch);
     check("removed controls are not buttons",
-          std::strcmp(label(4), "") == 0 && std::strcmp(label(8), "") == 0);
+          std::strcmp(label(3), "") == 0 && std::strcmp(label(8), "") == 0);
     check("invalid label index is safe", std::strcmp(label(-1), "") == 0);
     check("invalid short label index is safe", std::strcmp(shortLabel(99), "") == 0);
 
@@ -105,11 +105,10 @@ int main()
     for (int i = 0; i < kButtonCount; ++i)
         actionsMatch = actionsMatch && actionForButton(i) == static_cast<ToolbarAction>(i);
     check("every button has its real action", actionsMatch);
-    check("all four actions are toggles",
-          isToggle(ActionResize) && isToggle(ActionCrop) && isToggle(ActionAddPoint) &&
-          isToggle(ActionGuides));
+    check("all three actions are toggles",
+          isToggle(ActionResize) && isToggle(ActionAddPoint) && isToggle(ActionGuides));
     check("invalid action is safe", actionForButton(-1) == ActionNone &&
-          actionForButton(4) == ActionNone && actionForButton(99) == ActionNone);
+          actionForButton(3) == ActionNone && actionForButton(99) == ActionNone);
 
     check("button face is hit", buttonAt(layout, 110.0, 204.0) == 0);
     bool everyButtonHitsItself = true;
@@ -127,8 +126,8 @@ int main()
     check("compact layout is valid",
           makeLayout(100.0, 200.0, 0.5, 0.25, 100.0, false, compact));
     check("compact layout uses narrow cells",
-          near(compact.panel.x1 - compact.panel.x0, 72.0));
-    check("compact layout retains all four buttons", buttonAt(compact, 110.0, 204.0) == 0);
+          near(compact.panel.x1 - compact.panel.x0, 54.0));
+    check("compact layout retains all three buttons", buttonAt(compact, 110.0, 204.0) == 0);
 
     Layout large;
     check("200 percent layout is valid",
@@ -152,7 +151,7 @@ int main()
     check("first panel is eight pixels from viewer left", near(panelViewportX, 20.0));
     check("first panel is eight pixels from viewer bottom", near(panelViewportY, 28.0));
     check("first panel has constant screen width",
-          near((firstLayout.panel.x1 - firstLayout.panel.x0) / first.pixelScaleX, 384.0));
+          near((firstLayout.panel.x1 - firstLayout.panel.x0) / first.pixelScaleX, 288.0));
     check("first panel has constant screen height",
           near((firstLayout.panel.y1 - firstLayout.panel.y0) / first.pixelScaleY, 36.0));
 
@@ -165,7 +164,7 @@ int main()
     check("zoom and pan keep panel left edge", near(zoomedViewportX, panelViewportX));
     check("zoom and pan keep panel bottom edge", near(zoomedViewportY, panelViewportY));
     check("zoom keeps panel screen width",
-          near((zoomedLayout.panel.x1 - zoomedLayout.panel.x0) / zoomed.pixelScaleX, 384.0));
+          near((zoomedLayout.panel.x1 - zoomedLayout.panel.x0) / zoomed.pixelScaleX, 288.0));
     check("zoom keeps panel screen height",
           near((zoomedLayout.panel.y1 - zoomedLayout.panel.y0) / zoomed.pixelScaleY, 36.0));
     check("zoom changes canonical cell width",
@@ -188,7 +187,7 @@ int main()
     check("GL scale is used instead of reported scale",
           near(hidpiLayout.unitX, hidpi.pixelScaleX) && near(hidpiLayout.unitY, hidpi.pixelScaleY));
     check("HiDPI panel retains GL screen width",
-          near((hidpiLayout.panel.x1 - hidpiLayout.panel.x0) / hidpi.pixelScaleX, 384.0));
+          near((hidpiLayout.panel.x1 - hidpiLayout.panel.x0) / hidpi.pixelScaleX, 288.0));
     check("HiDPI panel retains GL screen height",
           near((hidpiLayout.panel.y1 - hidpiLayout.panel.y0) / hidpi.pixelScaleY, 36.0));
     check("HiDPI margin maps to eight viewport pixels",

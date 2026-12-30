@@ -283,13 +283,15 @@ const std::vector<ParamDef> &paramDefinitions()
         defBool(pname::kBgTransparent, "Transparent background", 0),
 
         // ---- Viewer controls ---------------------------------------------
-        // Viewer editing toggles and appearance settings. The four toolbar
+        // Viewer editing toggles and appearance settings. The three toolbar
         // buttons write the mode parameters; LOCK and button names remain
-        // Inspector-only settings. The legacy position value remains for
+        // Inspector-only settings. Legacy Crop/Edge values remain hidden for
         // saved-project compatibility. See Overlay.cpp.
         defGroup (pname::kViewerGroup, "Viewer controls", 0),
         defBool  (pname::kResizeMode, "Resize mode", 1, pname::kViewerGroup),
-        defBool  (pname::kCropMode, "Crop mode", 0, pname::kViewerGroup),
+        // Hidden legacy equivalent of the old Edge mode; retained for projects
+        // saved before CROP was removed from the viewer UI.
+        defBool  (pname::kCropMode, "Crop mode (legacy)", 0, pname::kViewerGroup, true),
         // Transform is the normal canvas mode. Point editing is opt-in so a
         // ordinary click/drag cannot accidentally change the polygon.
         defBool  (pname::kAddPointMode, "Add-point mode", 0, pname::kViewerGroup),

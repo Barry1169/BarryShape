@@ -95,14 +95,14 @@ will not appear until you quit and relaunch it.
      keeps a corner resize proportional.
    - Drag the rotation handle to rotate around the shape's bounding-box center.
      Hold **Shift** to snap to 15-degree increments.
-   - The viewer includes four working controls in one row at the viewer’s
-     lower-left: **RESIZE**, **CROP**, **ADD PT**, and **GUIDES**.
-     **CROP** enables independent edge dragging; the old hidden Edge parameter
-     remains for saved-project compatibility but has no separate toolbar button.
+   - The viewer includes three controls in one row at the viewer’s lower-left:
+     **RESIZE**, **ADD PT**, and **GUIDES**. CROP is no longer a visible toolbar
+     or Inspector control. Its legacy parameters remain stored so existing
+     projects still open with their saved values.
      **ADD PT** shows a yellow hover marker at the exact edge point that will be
-     inserted. **LOCK proportions** and **Show button names** remain Inspector options.
-     The panel keeps a constant screen size and stable position while the
-     viewer zooms or pans; drawing and pointer hit-testing use the same
+     inserted. **LOCK proportions** and **Show button names** remain Inspector
+     options. The panel keeps a constant screen size and stable position while
+     the viewer zooms or pans; drawing and pointer hit-testing use the same
      rectangles. It uses the same V1 OpenGL overlay path as BarryBgRemover and
      has an opaque dark background. Controller size/opacity adjust its
      appearance, and **Show button names** switches between full names and
@@ -112,18 +112,18 @@ will not appear until you quit and relaunch it.
      fallback).
 
    Resize updates Width/Height and Rotation through the same parameters as the
-   Inspector, preserving existing keys and saved settings. The Inspector's
-   **Resize mode**, **Crop mode**, **Add-point mode**, **Lock proportions**, and
-   **Show viewer handles** controls retain the editing behaviour. **Crop** drags
-   one edge independently; for a rectangle, the top edge moves without moving
-   the bottom edge. Crop and Add Point are mutually exclusive in the viewer.
-   **Add-point mode** is off by default for new effects and
-   enables the advanced vertex tools plus edge insertion. Turn **Resize mode**
-   off or enable **Add-point mode** in the Inspector when you want to drag
-   individual vertices. Alt-delete remains available on Windows. For the legacy
-   append-a-point action, use **Shift+click empty canvas** while Add Point is
-   enabled; a plain empty-canvas click no longer changes the polygon. Existing
-   projects keep their saved mode values.
+   Inspector, preserving existing keys and saved settings. **Add-point mode**
+   enables the advanced vertex tools plus edge insertion. A tap of **Shift**
+   toggles **ADD PT** without enabling it for an ordinary drag or click. If
+   Shift is held for a click or drag, the tap is consumed so existing Shift
+   modifiers retain their behaviour. Existing points recolour on hover. Dragging
+   a point snaps to the display pixel grid and to the exact horizontal or
+   vertical guide of a neighbouring point when the cursor is within eight screen
+   pixels of it. **Alt+click** deletes an existing point; the other Alt editing
+   controls are unchanged. For the legacy append-a-point action, use
+   **Shift+click empty canvas** while Add Point is enabled; a plain
+   empty-canvas click no longer changes the polygon. Existing projects keep
+   their saved mode values.
 4. Adjust Fill/Stroke/Corner radius/Transform in the Inspector.
    Keyframe the Shape dropdown (Auto Key on) to morph between presets.
 
