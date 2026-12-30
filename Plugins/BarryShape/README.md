@@ -95,15 +95,15 @@ will not appear until you quit and relaunch it.
      keeps a corner resize proportional.
    - Drag the rotation handle to rotate around the shape's bounding-box center.
      Hold **Shift** to snap to 15-degree increments.
-   - The viewer includes nine working controls: **RESIZE**, **CROP**, **ADD PT**,
-     **EDGE**, **LOCK**, **GUIDES**, **LABELS**, **RESET**, and **CENTER**.
-     The first seven toggle their corresponding Inspector settings; **RESET**
-     restores the transform defaults and **CENTER** clears both offsets. The
-     toolbar is anchored to the viewer by default, stays visible during drags,
-     and viewer pen movement updates its viewport anchor. Controller size/opacity
-     adjust its appearance; **Show button names** switches between full names
-     and compact labels. The legacy below/above-shape position setting remains
-     available for existing projects.
+   - The viewer includes five working controls in one row at the viewer’s
+     lower-left: **RESIZE**, **CROP**, **ADD PT**, **EDGE**, and **GUIDES**.
+     **LOCK proportions** and **Show button names** remain Inspector options.
+     The panel keeps a constant screen size and stable position while the
+     viewer zooms or pans; drawing and pointer hit-testing use the same
+     rectangles. Controller size/opacity adjust its appearance, and **Show
+     button names** switches between full names and compact labels. The legacy
+     position value remains readable for saved-project compatibility but is
+     ignored; the toolbar is always viewer-fixed.
 
    Resize updates Width/Height and Rotation through the same parameters as the
    Inspector, preserving existing keys and saved settings. The Inspector's

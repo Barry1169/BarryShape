@@ -183,6 +183,88 @@ int main()
         check("zero rotation delta preserves y offset", near(o.y, -2.0));
     }
 
+    // OpenGL viewport projection used by the screen-fixed toolbar. These
+    // matrices describe two pixels per canonical x unit and three per y unit,
+    // with canonical (100,200) at the viewport's bottom-left.
+    {
+        double model[16] = {};
+        double projection[16] = {};
+        for (int i = 0; i < 4; ++i)
+            model[i * 4 + i] = 1.0;
+        const int viewport[4] = { 12, 20, 800, 600 };
+        projection[0] = 2.0 * 2.0 / viewport[2];
+        projection[5] = 2.0 * 3.0 / viewport[3];
+        projection[12] = -1.0 - 2.0 * 100.0 * 2.0 / viewport[2];
+        projection[13] = -1.0 - 2.0 * 200.0 * 3.0 / viewport[3];
+        projection[15] = 1.0;
+        ViewerProjection p;
+        check("GL projection is accepted", viewerProjectionFromGl(model, projection, viewport, p));
+        check("GL projection finds canonical viewport origin",
+              near(p.originX, 100.0) && near(p.originY, 200.0));
+        check("GL projection finds canonical pixel scale",
+              near(p.pixelScaleX, 0.5) && near(p.pixelScaleY, 1.0 / 3.0));
+        check("GL projection retains viewport rectangle",
+              p.viewportX == 12 && p.viewportY == 20 &&
+              p.viewportWidth == 800 && p.viewportHeight == 600);
+        double panModel[16];
+        std::copy(model, model + 16, panModel);
+        panModel[12] = 30.0;
+        panModel[13] = -20.0;
+        ViewerProjection pan;
+        check("modelview pan is composed with projection",
+              viewerProjectionFromGl(panModel, projection, viewport, pan) &&
+              near(pan.originX, 70.0) && near(pan.originY, 220.0) &&
+              near(pan.pixelScaleX, p.pixelScaleX) && near(pan.pixelScaleY, p.pixelScaleY));
+        double vx = 0.0, vy = 0.0;
+        check("canonical origin maps to viewport bottom-left",
+              viewerProjectionToViewport(p, 100.0, 200.0, vx, vy) &&
+              near(vx, 12.0) && near(vy, 20.0));
+        check("canonical point maps with projection scale",
+              viewerProjectionToViewport(p, 110.0, 210.0, vx, vy) &&
+              near(vx, 32.0) && near(vy, 50.0));
+        p.reportedScaleX = 0.5;
+        p.reportedScaleY = 1.0 / 3.0;
+        check("reported scale match is accepted",
+              viewerProjectionMatchesReportedScale(p, 0.5, 1.0 / 3.0));
+        check("changed reported scale is rejected",
+              !viewerProjectionMatchesReportedScale(p, 1.0, 1.0 / 3.0));
+        check("matching GL and OFX scales are consistent",
+              viewerProjectionConsistentWithReportedScale(p, 0.5, 1.0 / 3.0));
+        ViewerProjection hidpi = p;
+        hidpi.pixelScaleX *= 0.5;
+        hidpi.pixelScaleY *= 0.5;
+        check("uniform HiDPI density is consistent",
+              viewerProjectionConsistentWithReportedScale(hidpi, 0.5, 1.0 / 3.0));
+        ViewerProjection nonUniform = hidpi;
+        nonUniform.pixelScaleX *= 2.0;
+        check("non-uniform GL/OFX scale mismatch is rejected",
+              !viewerProjectionConsistentWithReportedScale(nonUniform, 0.5, 1.0 / 3.0));
+        check("unrelated GL scale is rejected",
+              !viewerProjectionConsistentWithReportedScale(p, 4.0, 4.0));
+        p.reportedScaleX = 1e-8;
+        p.reportedScaleY = 2e-8;
+        check("high-zoom scale match uses relative tolerance",
+              viewerProjectionMatchesReportedScale(p, 1e-8, 2e-8));
+        check("high-zoom scale change is not hidden by absolute epsilon",
+              !viewerProjectionMatchesReportedScale(p, 2e-8, 2e-8));
+
+        double badProjection[16];
+        std::copy(projection, projection + 16, badProjection);
+        badProjection[3] = 0.01; // perspective is not a safe toolbar mapping
+        ViewerProjection invalid;
+        check("perspective projection is rejected",
+              !viewerProjectionFromGl(model, badProjection, viewport, invalid));
+        std::copy(projection, projection + 16, badProjection);
+        badProjection[4] = 0.001; // rotated/skewed x projection
+        check("skewed projection is rejected",
+              !viewerProjectionFromGl(model, badProjection, viewport, invalid));
+        const int badViewport[4] = { 0, 0, 0, 600 };
+        check("empty viewport is rejected",
+              !viewerProjectionFromGl(model, projection, badViewport, invalid));
+        check("null matrices are rejected",
+              !viewerProjectionFromGl(nullptr, projection, viewport, invalid));
+    }
+
     std::printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

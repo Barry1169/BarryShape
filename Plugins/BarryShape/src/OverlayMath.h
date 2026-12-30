@@ -2,9 +2,135 @@
 // Pure geometry for viewer interactions. Kept independent of OFX so the
 // important Crop behaviour can be tested without Resolve or a graphics host.
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <vector>
+
+// The canonical projection reported by OpenGL. originX/Y is the canonical
+// point at the bottom-left of the GL viewport; pixelScale is canonical units
+// per viewport pixel. This is deliberately independent of pen properties:
+// host pen/viewport mappings can differ and are not used for calibration.
+struct ViewerProjection {
+    bool valid = false;
+    double originX = 0.0, originY = 0.0;
+    double pixelScaleX = 1.0, pixelScaleY = 1.0;
+    double reportedScaleX = 1.0, reportedScaleY = 1.0;
+    int viewportX = 0, viewportY = 0;
+    int viewportWidth = 0, viewportHeight = 0;
+};
+
+// Compute the viewport projection from column-major GL_MODELVIEW_MATRIX and
+// GL_PROJECTION_MATRIX values. Resolve's viewer uses an axis-aligned
+// orthographic projection; perspective and rotated/skewed projections are
+// rejected rather than being used to place a control inaccurately.
+static inline bool viewerProjectionFromGl(const double model[16],
+                                          const double projection[16],
+                                          const int viewport[4],
+                                          ViewerProjection &out)
+{
+    if (!model || !projection || !viewport || viewport[2] <= 0 || viewport[3] <= 0)
+        return false;
+
+    double matrix[16] = {};
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            for (int k = 0; k < 4; ++k)
+                matrix[col * 4 + row] += projection[k * 4 + row] * model[col * 4 + k];
+        }
+    }
+
+    for (double value : matrix) {
+        if (!std::isfinite(value))
+            return false;
+    }
+    const double q = matrix[15];
+    const double eps = 1e-12;
+    if (!std::isfinite(q) || std::fabs(q) < eps ||
+        std::fabs(matrix[3]) > eps || std::fabs(matrix[7]) > eps ||
+        std::fabs(matrix[0]) < eps || std::fabs(matrix[5]) < eps ||
+        std::fabs(matrix[4]) > std::fabs(matrix[0]) * 1e-6 ||
+        std::fabs(matrix[1]) > std::fabs(matrix[5]) * 1e-6)
+        return false;
+
+    const double pixelsPerUnitX = viewport[2] * 0.5 * matrix[0] / q;
+    const double pixelsPerUnitY = viewport[3] * 0.5 * matrix[5] / q;
+    if (!std::isfinite(pixelsPerUnitX) || !std::isfinite(pixelsPerUnitY) ||
+        pixelsPerUnitX <= 0.0 || pixelsPerUnitY <= 0.0)
+        return false;
+
+    ViewerProjection candidate;
+    candidate.originX = -(matrix[12] + q) / matrix[0];
+    candidate.originY = -(matrix[13] + q) / matrix[5];
+    candidate.pixelScaleX = 1.0 / pixelsPerUnitX;
+    candidate.pixelScaleY = 1.0 / pixelsPerUnitY;
+    candidate.viewportX = viewport[0];
+    candidate.viewportY = viewport[1];
+    candidate.viewportWidth = viewport[2];
+    candidate.viewportHeight = viewport[3];
+    candidate.valid = std::isfinite(candidate.originX) &&
+                      std::isfinite(candidate.originY) &&
+                      std::isfinite(candidate.pixelScaleX) &&
+                      std::isfinite(candidate.pixelScaleY) &&
+                      candidate.pixelScaleX > 0.0 && candidate.pixelScaleY > 0.0;
+    if (candidate.valid)
+        out = candidate;
+    return candidate.valid;
+}
+
+// Convert a canonical point back to bottom-left GL viewport coordinates.
+// This is useful for validating a projection without involving a window or a
+// pointer event.
+static inline bool viewerProjectionToViewport(const ViewerProjection &projection,
+                                              double canonicalX, double canonicalY,
+                                              double &viewportX, double &viewportY)
+{
+    if (!projection.valid || !std::isfinite(canonicalX) || !std::isfinite(canonicalY) ||
+        projection.pixelScaleX <= 0.0 || projection.pixelScaleY <= 0.0)
+        return false;
+    viewportX = projection.viewportX +
+                (canonicalX - projection.originX) / projection.pixelScaleX;
+    viewportY = projection.viewportY +
+                (canonicalY - projection.originY) / projection.pixelScaleY;
+    return std::isfinite(viewportX) && std::isfinite(viewportY);
+}
+
+static inline bool viewerProjectionMatchesReportedScale(const ViewerProjection &projection,
+                                                        double pixelScaleX, double pixelScaleY)
+{
+    if (!projection.valid || !std::isfinite(pixelScaleX) || !std::isfinite(pixelScaleY) ||
+        pixelScaleX <= 0.0 || pixelScaleY <= 0.0 ||
+        !std::isfinite(projection.reportedScaleX) || !std::isfinite(projection.reportedScaleY) ||
+        projection.reportedScaleX <= 0.0 || projection.reportedScaleY <= 0.0)
+        return false;
+    // Use a relative tolerance. An absolute epsilon around 1 would accept
+    // almost every scale at high zoom, where PixelScale is very small.
+    const double toleranceX = 1e-12 + 1e-6 * std::fabs(pixelScaleX);
+    const double toleranceY = 1e-12 + 1e-6 * std::fabs(pixelScaleY);
+    return std::fabs(projection.reportedScaleX - pixelScaleX) <= toleranceX &&
+           std::fabs(projection.reportedScaleY - pixelScaleY) <= toleranceY;
+}
+
+// Check that the GL viewport and OFX's reported PixelScale describe the same
+// zoom. A uniform density ratio is allowed for HiDPI viewports; different x/y
+// ratios or an unrelated scale are rejected instead of moving the toolbar to
+// an unrelated context's origin.
+static inline bool viewerProjectionConsistentWithReportedScale(const ViewerProjection &projection,
+                                                               double pixelScaleX, double pixelScaleY)
+{
+    if (!projection.valid || !std::isfinite(pixelScaleX) || !std::isfinite(pixelScaleY) ||
+        pixelScaleX <= 0.0 || pixelScaleY <= 0.0 ||
+        !std::isfinite(projection.pixelScaleX) || !std::isfinite(projection.pixelScaleY) ||
+        projection.pixelScaleX <= 0.0 || projection.pixelScaleY <= 0.0)
+        return false;
+    const double densityX = projection.pixelScaleX / pixelScaleX;
+    const double densityY = projection.pixelScaleY / pixelScaleY;
+    if (!std::isfinite(densityX) || !std::isfinite(densityY) ||
+        densityX < 0.25 || densityX > 4.0 || densityY < 0.25 || densityY > 4.0)
+        return false;
+    const double tolerance = 1e-3 * std::max(1.0, std::max(std::fabs(densityX), std::fabs(densityY)));
+    return std::fabs(densityX - densityY) <= tolerance;
+}
 
 // Move one closed-polygon edge along its own normal. Only the two vertices
 // belonging to that edge change; all other vertices are copied unchanged.

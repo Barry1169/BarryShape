@@ -90,7 +90,9 @@ static OfxStatus describe(OfxImageEffectHandle effect)
     gPropHost->propSetInt(effectProps, kOfxImageEffectPropSupportsMultiResolution, 0, 1);
     gPropHost->propSetInt(effectProps, kOfxImageEffectPropSupportsTiles, 0, 1);
 
-    // Ask the host to show an overlay. V2 means we draw with the DrawSuite.
+    // Provide both overlay APIs. DrawSuite hosts use V2; hosts with only the
+    // legacy OpenGL overlay use V1. Both share the same geometry and actions.
+    gPropHost->propSetPointer(effectProps, kOfxImageEffectPluginPropOverlayInteractV1, 0, (void *) overlayMainV1);
     gPropHost->propSetPointer(effectProps, kOfxImageEffectPluginPropOverlayInteractV2, 0, (void *) overlayMainV2);
 
     return kOfxStatOK;

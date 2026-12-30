@@ -27,6 +27,7 @@
 #define VK_CONTROL 0
 #define VK_SHIFT 0
 #define VK_MENU 0
+#include <dlfcn.h>
 #endif
 #include <cstdio>
 #include <cstdarg>
@@ -68,11 +69,11 @@ struct OverlayState {
     bool   gLockProp = false;                          // corner drags keep proportions
     bool   gControllerLabels = true;                   // show full toolbar names
     double gControllerSize = 100.0;                    // button bar size, percent
-    int    gControllerPos = 0;                         // 0 image, 1 below shape, 2 above shape
     double gControllerOpacity = 90.0;                  // button bar opacity, percent
     double gBtnUnitX = 1.0, gBtnUnitY = 1.0;           // canonical units per toolbar pixel
     barry_toolbar::Layout gToolbarLayout;              // last shared drawing/hit-test layout
-    bool   gToolbarLayoutValid = false;                // a Draw or PenDown built a finite layout
+    bool   gToolbarLayoutValid = false;                // the last Draw built a finite layout
+    ViewerProjection gViewerProjection;                // actual GL viewport projection, when available
 
     // What a drag grabbed (set on PenDown, used on PenMotion until PenUp).
     DragMode gDragMode = DM_None;
@@ -138,12 +139,12 @@ static void cancelDrag(OverlayState &state)
 #define gLockProp (gState.gLockProp)
 #define gControllerLabels (gState.gControllerLabels)
 #define gControllerSize (gState.gControllerSize)
-#define gControllerPos (gState.gControllerPos)
 #define gControllerOpacity (gState.gControllerOpacity)
 #define gBtnUnitX (gState.gBtnUnitX)
 #define gBtnUnitY (gState.gBtnUnitY)
 #define gToolbarLayout (gState.gToolbarLayout)
 #define gToolbarLayoutValid (gState.gToolbarLayoutValid)
+#define gViewerProjection (gState.gViewerProjection)
 #define gDragMode (gState.gDragMode)
 #define gDragEdge (gState.gDragEdge)
 #define gDragStartShape (gState.gDragStartShape)
@@ -391,26 +392,334 @@ static void endDrag()
 
 // (Parameter read/write helpers live in ParamValues.cpp - see ParamValues.h.)
 
-// Draw one small square handle (line loop) centered on a display position.
-static void drawSquareHandle(OfxDrawContextHandle ctx, const OfxPointD &c, double half)
+// ---------------------------------------------------------------------------
+// Overlay drawing backends
+// Resolve 21 can provide a DrawSuite (V2) or a legacy OpenGL overlay (V1).
+// Both backends consume the same canonical primitives. OpenGL is loaded
+// dynamically so headless hosts and non-Resolve builds do not need a GL SDK.
+// ---------------------------------------------------------------------------
+enum OverlayDrawApi { OverlayDrawSuite, OverlayOpenGL };
+static OverlayDrawApi gOverlayDrawApi = OverlayDrawSuite;
+
+#if defined(_WIN32)
+#define BARRY_GL_CALL __stdcall
+#else
+#define BARRY_GL_CALL
+#endif
+
+class OverlayGL {
+public:
+    using GetContext = void * (BARRY_GL_CALL *)();
+    using Begin = void (BARRY_GL_CALL *)(unsigned int);
+    using End = void (BARRY_GL_CALL *)();
+    using Vertex = void (BARRY_GL_CALL *)(double, double);
+    using Colour = void (BARRY_GL_CALL *)(float, float, float, float);
+    using Width = void (BARRY_GL_CALL *)(float);
+    using Push = void (BARRY_GL_CALL *)(unsigned int);
+    using Disable = void (BARRY_GL_CALL *)(unsigned int);
+    using Enable = void (BARRY_GL_CALL *)(unsigned int);
+    using BlendFunc = void (BARRY_GL_CALL *)(unsigned int, unsigned int);
+    using GetDouble = void (BARRY_GL_CALL *)(unsigned int, double *);
+    using GetInt = void (BARRY_GL_CALL *)(unsigned int, int *);
+
+    OverlayGL()
+    {
+#if defined(_WIN32)
+        library = LoadLibraryW(L"opengl32.dll");
+        auto symbol = [this](const char *name) -> void * {
+            return library ? reinterpret_cast<void *>(GetProcAddress(library, name)) : nullptr;
+        };
+        getContext = reinterpret_cast<GetContext>(symbol("wglGetCurrentContext"));
+#else
+#if defined(__APPLE__)
+        library = dlopen("/System/Library/Frameworks/OpenGL.framework/Versions/Current/OpenGL",
+                         RTLD_LAZY | RTLD_LOCAL);
+        if (!library)
+            library = dlopen("libOpenGL.dylib", RTLD_LAZY | RTLD_LOCAL);
+#else
+        library = dlopen("libGL.so.1", RTLD_LAZY | RTLD_LOCAL);
+#endif
+        auto symbol = [this](const char *name) -> void * {
+            return library ? dlsym(library, name) : nullptr;
+        };
+#if defined(__APPLE__)
+        getContext = reinterpret_cast<GetContext>(symbol("CGLGetCurrentContext"));
+#else
+        getContext = reinterpret_cast<GetContext>(symbol("glXGetCurrentContext"));
+#endif
+#endif
+        begin = reinterpret_cast<Begin>(symbol("glBegin"));
+        end = reinterpret_cast<End>(symbol("glEnd"));
+        vertex = reinterpret_cast<Vertex>(symbol("glVertex2d"));
+        colour = reinterpret_cast<Colour>(symbol("glColor4f"));
+        width = reinterpret_cast<Width>(symbol("glLineWidth"));
+        push = reinterpret_cast<Push>(symbol("glPushAttrib"));
+        pop = reinterpret_cast<End>(symbol("glPopAttrib"));
+        disable = reinterpret_cast<Disable>(symbol("glDisable"));
+        enable = reinterpret_cast<Enable>(symbol("glEnable"));
+        blendFunc = reinterpret_cast<BlendFunc>(symbol("glBlendFunc"));
+        getDouble = reinterpret_cast<GetDouble>(symbol("glGetDoublev"));
+        getInt = reinterpret_cast<GetInt>(symbol("glGetIntegerv"));
+    }
+
+    ~OverlayGL()
+    {
+#if defined(_WIN32)
+        if (library) FreeLibrary(library);
+#else
+        if (library) dlclose(library);
+#endif
+    }
+
+    bool hasContext() const
+    {
+        return getContext && getContext() != nullptr;
+    }
+
+    bool hasDrawing() const
+    {
+        return hasContext() && begin && end && vertex && colour && width &&
+               push && pop && disable && enable && blendFunc;
+    }
+
+    bool readProjection(ViewerProjection &out, double reportedX, double reportedY)
+    {
+        if (!hasContext() || !getDouble || !getInt)
+            return false;
+        double model[16] = {};
+        double projection[16] = {};
+        int viewport[4] = {};
+        getDouble(0x0BA6u, model);  // GL_MODELVIEW_MATRIX
+        getDouble(0x0BA7u, projection); // GL_PROJECTION_MATRIX
+        getInt(0x0BA2u, viewport);  // GL_VIEWPORT
+        ViewerProjection candidate;
+        if (!viewerProjectionFromGl(model, projection, viewport, candidate))
+            return false;
+        candidate.reportedScaleX = reportedX;
+        candidate.reportedScaleY = reportedY;
+        // A current but unrelated/identity GL context must not be mistaken for
+        // Resolve's viewer. Normal hosts agree with PixelScale; a uniform
+        // HiDPI density factor is also accepted.
+        if (!viewerProjectionConsistentWithReportedScale(candidate, reportedX, reportedY))
+            return false;
+        out = candidate;
+        return true;
+    }
+
+    void beginFrame()
+    {
+        if (frameActive || !hasDrawing())
+            return;
+        // GL_CURRENT_BIT | GL_LINE_BIT | GL_POLYGON_BIT | GL_ENABLE_BIT |
+        // GL_COLOR_BUFFER_BIT. Restore all host state when Draw returns.
+        push(0x00000001u | 0x00000004u | 0x00000008u |
+             0x00002000u | 0x00004000u);
+        disable(0x0B71u); // GL_DEPTH_TEST
+        disable(0x0B50u); // GL_LIGHTING
+        disable(0x0DE1u); // GL_TEXTURE_2D
+        disable(0x0B44u); // GL_CULL_FACE
+        disable(0x0BC0u); // GL_ALPHA_TEST
+        disable(0x0B60u); // GL_FOG
+        enable(0x0BE2u);  // GL_BLEND
+        blendFunc(0x0302u, 0x0303u); // SRC_ALPHA, ONE_MINUS_SRC_ALPHA
+        frameActive = true;
+    }
+
+    void endFrame()
+    {
+        if (!frameActive)
+            return;
+        pop();
+        frameActive = false;
+    }
+
+    void setColour(const OfxRGBAColourF *value)
+    {
+        if (frameActive && value && colour)
+            colour(value->r, value->g, value->b, value->a);
+    }
+
+    void setLineWidth(float value)
+    {
+        if (frameActive && width && std::isfinite(value) && value > 0.0f)
+            width(value);
+    }
+
+    void draw(OfxDrawPrimitive primitive, const OfxPointD *points, int count)
+    {
+        if (!frameActive || !points || count <= 0)
+            return;
+        unsigned int mode = 0;
+        switch (primitive) {
+        case kOfxDrawPrimitiveLines: mode = 0x0001u; break;       // GL_LINES
+        case kOfxDrawPrimitiveLineStrip: mode = 0x0003u; break;   // GL_LINE_STRIP
+        case kOfxDrawPrimitiveLineLoop: mode = 0x0002u; break;    // GL_LINE_LOOP
+        case kOfxDrawPrimitivePolygon: mode = 0x0009u; break;     // GL_POLYGON
+        case kOfxDrawPrimitiveRectangle:
+            if (count != 2) return;
+            mode = 0x0007u; break;                               // GL_QUADS
+        case kOfxDrawPrimitiveEllipse:
+            // The current overlay does not use ellipse primitives. Keep this
+            // backend explicit rather than silently drawing a filled shape.
+            return;
+        }
+        if (mode == 0)
+            return;
+        begin(mode);
+        if (primitive == kOfxDrawPrimitiveRectangle) {
+            const double x0 = points[0].x, y0 = points[0].y;
+            const double x1 = points[1].x, y1 = points[1].y;
+            vertex(x0, y0); vertex(x1, y0); vertex(x1, y1); vertex(x0, y1);
+        } else {
+            for (int i = 0; i < count; ++i)
+                vertex(points[i].x, points[i].y);
+        }
+        end();
+    }
+
+private:
+#if defined(_WIN32)
+    HMODULE library = nullptr;
+#else
+    void *library = nullptr;
+#endif
+    GetContext getContext = nullptr;
+    Begin begin = nullptr;
+    End end = nullptr;
+    Vertex vertex = nullptr;
+    Colour colour = nullptr;
+    Width width = nullptr;
+    Push push = nullptr;
+    End pop = nullptr;
+    Disable disable = nullptr;
+    Enable enable = nullptr;
+    BlendFunc blendFunc = nullptr;
+    GetDouble getDouble = nullptr;
+    GetInt getInt = nullptr;
+    bool frameActive = false;
+};
+
+static OverlayGL &overlayGL()
+{
+    static OverlayGL gl;
+    return gl;
+}
+
+static bool overlayUseOpenGL()
+{
+    return gOverlayDrawApi == OverlayOpenGL;
+}
+
+static void overlaySetColour(OfxDrawContextHandle ctx, const OfxRGBAColourF *colour)
+{
+    if (overlayUseOpenGL()) {
+        overlayGL().setColour(colour);
+    } else if (gDrawHost && gDrawHost->setColour) {
+        gDrawHost->setColour(ctx, colour);
+    }
+}
+
+static void overlaySetLineWidth(OfxDrawContextHandle ctx, float width)
+{
+    if (overlayUseOpenGL()) {
+        overlayGL().setLineWidth(width);
+    } else if (gDrawHost && gDrawHost->setLineWidth) {
+        gDrawHost->setLineWidth(ctx, width);
+    }
+}
+
+static void overlayDraw(OfxDrawContextHandle ctx, OfxDrawPrimitive primitive,
+                        const OfxPointD *points, int count)
+{
+    if (overlayUseOpenGL()) {
+        overlayGL().draw(primitive, points, count);
+    } else if (gDrawHost && gDrawHost->draw) {
+        gDrawHost->draw(ctx, primitive, points, count);
+    }
+}
+
+static bool overlayDrawText(OfxDrawContextHandle ctx, const char *text,
+                            const OfxPointD *position, int alignment)
+{
+    if (!overlayUseOpenGL() && gDrawHost && gDrawHost->drawText)
+        return gDrawHost->drawText(ctx, text, position, alignment) == kOfxStatOK;
+    return false;
+}
+
+// Cache the actual viewer projection at Draw. Pen events never issue GL calls.
+// If a host temporarily has no context, retain the last projection only while
+// PixelScale is unchanged; a zoom without a new projection invalidates it.
+static void updateViewerProjection(double psx, double psy)
+{
+    ViewerProjection candidate;
+    const bool haveContext = overlayGL().hasContext();
+    if (haveContext && overlayGL().readProjection(candidate, psx, psy)) {
+        if (!gViewerProjection.valid ||
+            !viewerProjectionMatchesReportedScale(gViewerProjection, psx, psy) ||
+            std::fabs(gViewerProjection.originX - candidate.originX) > 1e-6 ||
+            std::fabs(gViewerProjection.originY - candidate.originY) > 1e-6) {
+            uiLog("ui: viewer projection updated origin=(%.6f,%.6f) scale=(%.6f,%.6f) reported=(%.6f,%.6f) viewport=(%d,%d,%d,%d)",
+                  candidate.originX, candidate.originY,
+                  candidate.pixelScaleX, candidate.pixelScaleY, psx, psy,
+                  candidate.viewportX, candidate.viewportY,
+                  candidate.viewportWidth, candidate.viewportHeight);
+        }
+        gViewerProjection = candidate;
+        return;
+    }
+
+    // A present but unusable/inconsistent context must not leave a stale
+    // projection active. With no context, retain the last Draw geometry only
+    // while OFX reports the same zoom; PenDown never issues GL calls.
+    if (gViewerProjection.valid &&
+        (haveContext || !viewerProjectionMatchesReportedScale(gViewerProjection, psx, psy))) {
+        gViewerProjection.valid = false;
+        gToolbarLayoutValid = false;
+        uiLog(haveContext
+                  ? "ui: viewer projection rejected; using no projected anchor"
+                  : "ui: viewer projection invalidated by zoom without GL matrices");
+    }
+}
+
+class OverlayEntryGuard {
+public:
+    OverlayEntryGuard(bool useOpenGL, const char *action) : openGL_(useOpenGL)
+    {
+        gOverlayDrawApi = useOpenGL ? OverlayOpenGL : OverlayDrawSuite;
+        if (openGL_ && action && strcmp(action, kOfxInteractActionDraw) == 0)
+            overlayGL().beginFrame();
+    }
+    ~OverlayEntryGuard()
+    {
+        if (openGL_ && gOverlayDrawApi == OverlayOpenGL)
+            overlayGL().endFrame();
+        gOverlayDrawApi = OverlayDrawSuite;
+    }
+private:
+    bool openGL_;
+};
+
+// Draw one small square handle centered on a display position. The first
+// pass fills the face; the second pass draws its outline.
+static void drawSquareHandle(OfxDrawContextHandle ctx, const OfxPointD &c, double half,
+                             bool filled = false)
 {
     OfxPointD sq[4] = { { c.x - half, c.y - half }, { c.x + half, c.y - half },
                         { c.x + half, c.y + half }, { c.x - half, c.y + half } };
-    gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, sq, 4);
+    overlayDraw(ctx, filled ? kOfxDrawPrimitivePolygon : kOfxDrawPrimitiveLineLoop, sq, 4);
 }
 
 // Toolbar rectangles use canonical display coordinates. Drawing and hit-testing
-// consume the same shared nine-control layout.
+// consume the same five-control layout.
 using OverlayRect = barry_toolbar::Rect;
 constexpr int kToolbarButtonCount = barry_toolbar::kButtonCount;
 
-// The control box is a 5+4 grid of 96x36-pixel cells. Its default origin is
-// the canonical image's bottom-left corner. Resolve does not provide a
-// consistent pen/viewport-to-canonical mapping, so a pen-derived viewport
-// origin must not be used for placement. The legacy below/above-shape
-// positions are retained for existing projects. pts are DISPLAY-space points.
-static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts,
-                               double psx, double psy,
+// The control box is one row of five 96x36-pixel cells. A validated GL
+// projection puts its origin at the actual viewer bottom-left plus an
+// eight-screen-pixel margin. Without a compatible GL viewport, use the
+// canonical image bottom-left as a safe fallback. The old shape-relative
+// position parameter is retained for saved projects but deliberately ignored.
+static bool overlayButtonRects(double psx, double psy,
                                OverlayRect out[kToolbarButtonCount], OverlayRect *panelOut)
 {
     gToolbarLayoutValid = false;
@@ -423,47 +732,20 @@ static bool overlayButtonRects(const std::vector<OfxPointD> &dispPts,
         uiLog("ui: toolbar y scale fallback=%.6f", psy);
     }
 
-    const BBox b = bboxOf(dispPts);
-    if (gControllerPos != 0 && !b.valid)
-        return false;
-
-    const double size = std::max(50.0, std::min(200.0, gControllerSize)) / 100.0;
-    const double unitX = psx * size;
-    const double unitY = psy * size;
-    const double strideW = (gControllerLabels ? barry_toolbar::kCellWidth
-                                               : barry_toolbar::kCompactCellWidth) * unitX;
-    const double strideH = barry_toolbar::kCellHeight * unitY;
-    const double panelW = barry_toolbar::kColumns * strideW;
-    const double panelH = barry_toolbar::kRows * strideH;
+    const bool useProjection = gViewerProjection.valid &&
+        viewerProjectionMatchesReportedScale(gViewerProjection, psx, psy) &&
+        viewerProjectionConsistentWithReportedScale(gViewerProjection, psx, psy);
+    // PixelScale is canonical units per logical screen pixel. GL viewport
+    // pixels may include a uniform HiDPI density factor, so use PixelScale for
+    // control size/margins and the validated GL projection for the origin.
     const double marginX = barry_toolbar::kMargin * psx;
     const double marginY = barry_toolbar::kMargin * psy;
 
     double x = marginX;
     double y = marginY;
-    if (gControllerPos == 1) {          // below the shape, left-aligned
-        x = b.x0;
-        y = b.y0 - marginY - panelH;
-    } else if (gControllerPos == 2) {   // above the shape, left-aligned
-        x = b.x0;
-        y = b.y1 + marginY;
-    }
-    // Mode 0 deliberately stays at (marginX, marginY): canonical image
-    // coordinates, independent of the pointer and of viewer pan/zoom data.
-
-    if (gControllerPos != 0) {
-        // Shape-relative anchors stay inside the frame when it is known.
-        if (gFrameExt[0] > 0.0) {
-            const double maxX = gFrameExt[0] - marginX - panelW;
-            x = maxX >= marginX ? std::max(marginX, std::min(x, maxX)) : marginX;
-        } else if (x < marginX) {
-            x = marginX;
-        }
-        if (gFrameExt[1] > 0.0) {
-            const double maxY = gFrameExt[1] - marginY - panelH;
-            y = maxY >= marginY ? std::max(marginY, std::min(y, maxY)) : marginY;
-        } else if (y < marginY) {
-            y = marginY;
-        }
+    if (useProjection) {
+        x = gViewerProjection.originX + marginX;
+        y = gViewerProjection.originY + marginY;
     }
 
     barry_toolbar::Layout layout;
@@ -528,14 +810,10 @@ static void drawButtonText(OfxDrawContextHandle ctx, const char *label, const Ov
     if (len <= 0)
         return;
 
-    if (gDrawHost->drawText) {
-        OfxPointD center = { (r.x0 + r.x1) * 0.5, (r.y0 + r.y1) * 0.5 };
-        const OfxStatus textStatus = gDrawHost->drawText(
-            ctx, label, &center,
-            kOfxDrawTextAlignmentCenterH | kOfxDrawTextAlignmentCenterV);
-        if (textStatus == kOfxStatOK)
-            return;
-    }
+    OfxPointD center = { (r.x0 + r.x1) * 0.5, (r.y0 + r.y1) * 0.5 };
+    if (overlayDrawText(ctx, label, &center,
+                        kOfxDrawTextAlignmentCenterH | kOfxDrawTextAlignmentCenterV))
+        return;
 
     const double unitX = gBtnUnitX, unitY = gBtnUnitY;
     if (!std::isfinite(unitX) || !std::isfinite(unitY) || unitX <= 0.0 || unitY <= 0.0)
@@ -565,48 +843,44 @@ static void drawButtonText(OfxDrawContextHandle ctx, const char *label, const Ov
                 const double x1 = left + (k * 6 + colrt) * scale * unitX;
                 const double y1 = bottom + (6 - row) * scale * unitY;
                 OfxPointD cell[2] = { { x1, y1 }, { x1 + scale * unitX, y1 + scale * unitY } };
-                gDrawHost->draw(ctx, kOfxDrawPrimitiveRectangle, cell, 2);
+                overlayDraw(ctx, kOfxDrawPrimitiveRectangle, cell, 2);
             }
         }
     }
 }
 
-// Draw the nine real viewer controls. Toggle state is shown by a yellow
-// border and green text; RESET is red and the other buttons are white.
+// Draw the five real viewer controls. LOCK proportions and button-name
+// preferences remain Inspector options, not additional screen buttons.
 static void drawOverlayButtons(OfxDrawContextHandle ctx,
                                const OverlayRect r[kToolbarButtonCount],
                                const OverlayRect *panel)
 {
     (void) panel; // no enclosing panel is drawn
     const bool on[kToolbarButtonCount] = {
-        gResizeMode, gCropMode, gAddPointMode, gEdgeEditMode,
-        gLockProp, gShowHandles, gControllerLabels, false, false
+        gResizeMode, gCropMode, gAddPointMode, gEdgeEditMode, gShowHandles
     };
     const float op = (float) std::max(0.2, std::min(1.0, gControllerOpacity / 100.0));
     OfxRGBAColourF white  = { 1.00f, 1.00f, 1.00f, op };
     OfxRGBAColourF green  = { 0.35f, 1.00f, 0.45f, op };
-    OfxRGBAColourF red    = { 1.00f, 0.40f, 0.40f, op };
     OfxRGBAColourF yellow = { 1.00f, 0.80f, 0.10f, op };
     OfxRGBAColourF border = { 0.65f, 0.70f, 0.75f, op };
     OfxRGBAColourF face   = { 0.045f, 0.055f, 0.07f, op };
 
     for (int i = 0; i < kToolbarButtonCount; ++i) {
-        const bool isOn = i < 7 && on[i];
-        const barry_toolbar::ToolbarAction action = barry_toolbar::actionForButton(i);
+        const bool isOn = on[i];
         OfxPointD corners[2] = { { r[i].x0, r[i].y0 }, { r[i].x1, r[i].y1 } };
-        gDrawHost->setColour(ctx, &face);
-        gDrawHost->draw(ctx, kOfxDrawPrimitiveRectangle, corners, 2);
+        overlaySetColour(ctx, &face);
+        overlayDraw(ctx, kOfxDrawPrimitiveRectangle, corners, 2);
 
         OfxPointD edge[4] = { { r[i].x0, r[i].y0 }, { r[i].x1, r[i].y0 },
                               { r[i].x1, r[i].y1 }, { r[i].x0, r[i].y1 } };
-        gDrawHost->setColour(ctx, isOn ? &yellow : &border);
-        gDrawHost->setLineWidth(ctx, 1.0f);
-        gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, edge, 4);
+        overlaySetColour(ctx, isOn ? &yellow : &border);
+        overlaySetLineWidth(ctx, 1.0f);
+        overlayDraw(ctx, kOfxDrawPrimitiveLineLoop, edge, 4);
 
         const char *text = gControllerLabels ? barry_toolbar::label(i)
                                              : barry_toolbar::shortLabel(i);
-        gDrawHost->setColour(ctx, action == barry_toolbar::ActionReset ? &red
-                                              : (isOn ? &green : &white));
+        overlaySetColour(ctx, isOn ? &green : &white);
         drawButtonText(ctx, text, r[i]);
     }
     static unsigned long uiToolbarDrawSequence = 0;
@@ -628,11 +902,11 @@ static void drawPointMarker(OfxDrawContextHandle ctx, const OfxPointD &c, double
     OfxRGBAColourF fillA = { 1.0f, 0.62f, 0.0f, 1.0f };
     OfxRGBAColourF rim   = { 0.62f, 0.64f, 0.68f, 1.0f };
     OfxRGBAColourF rimA  = { 0.25f, 0.12f, 0.0f, 1.0f };
-    gDrawHost->setColour(ctx, active ? &fillA : &fill);
-    gDrawHost->draw(ctx, kOfxDrawPrimitivePolygon, perim, 8);
-    gDrawHost->setColour(ctx, active ? &rimA : &rim);
-    gDrawHost->setLineWidth(ctx, 1.5f);
-    gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, perim, 8);
+    overlaySetColour(ctx, active ? &fillA : &fill);
+    overlayDraw(ctx, kOfxDrawPrimitivePolygon, perim, 8);
+    overlaySetColour(ctx, active ? &rimA : &rim);
+    overlaySetLineWidth(ctx, 1.5f);
+    overlayDraw(ctx, kOfxDrawPrimitiveLineLoop, perim, 8);
 }
 
 // Draw one small diamond handle (line loop), used for edge midpoints.
@@ -640,7 +914,7 @@ static void drawDiamondHandle(OfxDrawContextHandle ctx, const OfxPointD &c, doub
 {
     OfxPointD dm[4] = { { c.x, c.y - half }, { c.x + half, c.y },
                         { c.x, c.y + half }, { c.x - half, c.y } };
-    gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, dm, 4);
+    overlayDraw(ctx, kOfxDrawPrimitiveLineLoop, dm, 4);
 }
 // Fake a filled polygon: horizontal lines between pairs of edge crossings.
 static void drawScanlineFill(OfxDrawContextHandle ctx, const std::vector<OfxPointD> &poly, double step)
@@ -677,7 +951,7 @@ static void drawScanlineFill(OfxDrawContextHandle ctx, const std::vector<OfxPoin
         }
     }
     if (!segs.empty())
-        gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, segs.data(), (int) segs.size());
+        overlayDraw(ctx, kOfxDrawPrimitiveLines, segs.data(), (int) segs.size());
 }
 
 // The animated outline in display space, shared by Draw and PenDown so the
@@ -796,9 +1070,6 @@ static bool loadPolygonParam(OfxPropertySetHandle inArgs, const void *inst)
         double dv = 100.0;
         if (vals.readDouble(pname::kControllerSize, dv))
             gControllerSize = std::max(50.0, std::min(200.0, dv));
-        int iv = 0;
-        if (vals.readInt(pname::kControllerPos, iv))
-            gControllerPos = std::max(0, std::min(2, iv));
         dv = 90.0;
         if (vals.readDouble(pname::kControllerOpacity, dv))
             gControllerOpacity = std::max(20.0, std::min(100.0, dv));
@@ -817,10 +1088,13 @@ static bool loadPolygonParam(OfxPropertySetHandle inArgs, const void *inst)
     return true;
 }
 
-// V2 overlay entry point: draws with the host's DrawSuite instead of OpenGL.
-OfxStatus overlayMainV2(const char *action, const void *handle,
-                        OfxPropertySetHandle inArgs, OfxPropertySetHandle /*outArgs*/)
+// Shared overlay implementation. V2 uses DrawSuite; V1 uses the dynamically
+// loaded OpenGL backend. The entry guard keeps backend state scoped to a call.
+static OfxStatus overlayMainImpl(const char *action, const void *handle,
+                                 OfxPropertySetHandle inArgs,
+                                 OfxPropertySetHandle /*outArgs*/, bool useOpenGL)
 {
+    OverlayEntryGuard entryGuard(useOpenGL, action);
     if (strcmp(action, kOfxActionCreateInstance) == 0 ||
         strcmp(action, kOfxActionDestroyInstance) == 0) {
         char actionLine[256];
@@ -879,19 +1153,34 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
     }
 
     // ---------------------------------------------------------------- Draw
-    if (strcmp(action, kOfxInteractActionDraw) == 0 && !gDrawHost)
-        uiLog("ui: draw unavailable drawSuite=null instance=%p", inst);
-    if (strcmp(action, kOfxInteractActionDraw) == 0 && gDrawHost) {
-        // The draw context is passed to us as a property of the Draw action.
-        void *ctxPtr = nullptr;
-        gPropHost->propGetPointer(inArgs, kOfxInteractPropDrawContext, 0, &ctxPtr);
-        OfxDrawContextHandle ctx = (OfxDrawContextHandle) ctxPtr;
+    const bool isDraw = strcmp(action, kOfxInteractActionDraw) == 0;
+    const bool drawReady = isDraw &&
+        (overlayUseOpenGL() ? overlayGL().hasDrawing() : gDrawHost != nullptr);
+    if (isDraw && !drawReady) {
+        gToolbarLayoutValid = false;
+        gViewerProjection.valid = false;
+        uiLog("ui: draw unavailable backend=%s instance=%p",
+              overlayUseOpenGL() ? "opengl" : "drawSuite", inst);
+    }
+    if (drawReady) {
+        // V2 receives a DrawSuite context; V1 uses the current OpenGL context.
+        OfxDrawContextHandle ctx = nullptr;
+        if (!overlayUseOpenGL()) {
+            void *ctxPtr = nullptr;
+            gPropHost->propGetPointer(inArgs, kOfxInteractPropDrawContext, 0, &ctxPtr);
+            ctx = (OfxDrawContextHandle) ctxPtr;
+        }
         if (!gSelectedInstance ||
             gOverlayStates.find(gSelectedInstance) == gOverlayStates.end())
             gSelectedInstance = inst;
         const bool canvasSelected = gSelectedInstance == inst;
         if (!canvasSelected)
             gToolbarLayoutValid = false;
+
+        double viewScale[2] = { 1.0, 1.0 };
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &viewScale[0]);
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &viewScale[1]);
+        updateViewerProjection(viewScale[0], viewScale[1]);
 
         if (!loadPolygonParam(inArgs, inst)) {
             logLine("draw: could not load effect parameters");
@@ -914,12 +1203,12 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
                 gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &ps2[1]);
                 OfxRGBAColourF cy = { 0.0f, 1.0f, 1.0f, 1.0f };
                 OfxRGBAColourF fl = { 0.0f, 1.0f, 1.0f, 0.3f };
-                gDrawHost->setColour(ctx, &fl);
-                gDrawHost->setLineWidth(ctx, 2.0f);
+                overlaySetColour(ctx, &fl);
+                overlaySetLineWidth(ctx, 2.0f);
                 drawScanlineFill(ctx, mo, 2.0 * ps2[1]);
-                gDrawHost->setColour(ctx, &cy);
-                gDrawHost->setLineWidth(ctx, 3.0f);
-                gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, mo.data(), (int) mo.size());
+                overlaySetColour(ctx, &cy);
+                overlaySetLineWidth(ctx, 3.0f);
+                overlayDraw(ctx, kOfxDrawPrimitiveLineLoop, mo.data(), (int) mo.size());
             }
             // The blended outline is view-only, but the real viewer controls
             // remain available while the outline is empty or animating.
@@ -928,7 +1217,7 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
                 gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &ps[0]);
                 gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &ps[1]);
                 OverlayRect rects[kToolbarButtonCount], panel;
-                if (overlayButtonRects(mo, ps[0], ps[1], rects, &panel))
+                if (overlayButtonRects(ps[0], ps[1], rects, &panel))
                     drawOverlayButtons(ctx, rects, &panel);
             }
             return kOfxStatOK;
@@ -957,14 +1246,14 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
             std::vector<OfxPointD> shown = gCornerMul.empty() ? roundCornersSmooth(gPoints, gCornerR, gCornerSmooth)
                                                               : roundCornersSmooth(gPoints, 100.0, gCornerSmooth, &gCornerMul);   // base 100 = each value is the radius itself
             OfxRGBAColourF fill = { 0.0f, 1.0f, 1.0f, 0.16f };
-            gDrawHost->setColour(ctx, &fill);
-            gDrawHost->setLineWidth(ctx, 2.0f);
+            overlaySetColour(ctx, &fill);
+            overlaySetLineWidth(ctx, 2.0f);
             drawScanlineFill(ctx, shown, 2.0 * pscale[1]);
-            gDrawHost->setColour(ctx, &cyan);
-            gDrawHost->setLineWidth(ctx, 2.0f);
-            gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, shown.data(), (int) shown.size());
+            overlaySetColour(ctx, &cyan);
+            overlaySetLineWidth(ctx, 2.0f);
+            overlayDraw(ctx, kOfxDrawPrimitiveLineLoop, shown.data(), (int) shown.size());
         } else if (gPoints.size() == 2) {
-            gDrawHost->draw(ctx, kOfxDrawPrimitiveLineStrip, gPoints.data(), 2);
+            overlayDraw(ctx, kOfxDrawPrimitiveLineStrip, gPoints.data(), 2);
         }
 
         // Bounding-box controller: 8 square resize handles (corners + side
@@ -994,21 +1283,21 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
                 {
                     OfxPointD bc[4] = { disp[0], disp[2], disp[4], disp[6] };
                     OfxRGBAColourF boxCol = { 0.55f, 0.57f, 0.62f, 0.95f };
-                    gDrawHost->setColour(ctx, &boxCol);
-                    gDrawHost->setLineWidth(ctx, 1.0f);
-                    gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, bc, 4);
+                    overlaySetColour(ctx, &boxCol);
+                    overlaySetLineWidth(ctx, 1.0f);
+                    overlayDraw(ctx, kOfxDrawPrimitiveLineLoop, bc, 4);
                 }
 
                 double half = 5.0 * pscale[0];    // ~10 screen px square handle
                 OfxRGBAColourF hdFill = { 0.06f, 0.06f, 0.08f, 0.96f };
                 OfxRGBAColourF hdEdge = { 0.62f, 0.64f, 0.68f, 1.0f };
-                gDrawHost->setColour(ctx, &hdFill);
-                gDrawHost->setLineWidth(ctx, 1.0f);
+                overlaySetColour(ctx, &hdFill);
+                overlaySetLineWidth(ctx, 1.0f);
                 if (gResizeMode && !gCropMode) {
                     for (int i = 0; i < 8; ++i)
-                        drawSquareHandle(ctx, disp[i], half);
-                    gDrawHost->setColour(ctx, &hdEdge);
-                    gDrawHost->setLineWidth(ctx, 1.0f);
+                        drawSquareHandle(ctx, disp[i], half, true);
+                    overlaySetColour(ctx, &hdEdge);
+                    overlaySetLineWidth(ctx, 1.0f);
                     for (int i = 0; i < 8; ++i)
                         drawSquareHandle(ctx, disp[i], half);
                 }
@@ -1026,16 +1315,16 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
                             perim[k].x = centerDisp.x + rx * std::cos(ang);
                             perim[k].y = centerDisp.y + ry * std::sin(ang);
                         }
-                        gDrawHost->setColour(ctx, &hdFill);
-                        gDrawHost->draw(ctx, kOfxDrawPrimitivePolygon, perim, 12);
-                        gDrawHost->setColour(ctx, &hdEdge);
-                        gDrawHost->setLineWidth(ctx, 1.0f);
-                        gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, perim, 12);
+                        overlaySetColour(ctx, &hdFill);
+                        overlayDraw(ctx, kOfxDrawPrimitivePolygon, perim, 12);
+                        overlaySetColour(ctx, &hdEdge);
+                        overlaySetLineWidth(ctx, 1.0f);
+                        overlayDraw(ctx, kOfxDrawPrimitiveLineLoop, perim, 12);
                         OfxPointD cross[4] = {
                             { centerDisp.x - 4.5 * pscale[0], centerDisp.y }, { centerDisp.x + 4.5 * pscale[0], centerDisp.y },
                             { centerDisp.x, centerDisp.y - 4.5 * pscale[1] }, { centerDisp.x, centerDisp.y + 4.5 * pscale[1] }
                         };
-                        gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, cross, 4);
+                        overlayDraw(ctx, kOfxDrawPrimitiveLines, cross, 4);
                     }
                     // rotation: stem + black disc with light rim and centre dot
                     if (gResizeMode && !gCropMode) {
@@ -1043,9 +1332,9 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
                         OfxPointD rot = rotationHandleDisplay(centerDisp, disp[5], avgPs);
                         OfxPointD stem[2] = { disp[5], rot };
                         OfxRGBAColourF stemCol = { 0.55f, 0.57f, 0.62f, 0.95f };
-                        gDrawHost->setColour(ctx, &stemCol);
-                        gDrawHost->setLineWidth(ctx, 1.0f);
-                        gDrawHost->draw(ctx, kOfxDrawPrimitiveLines, stem, 2);
+                        overlaySetColour(ctx, &stemCol);
+                        overlaySetLineWidth(ctx, 1.0f);
+                        overlayDraw(ctx, kOfxDrawPrimitiveLines, stem, 2);
                         OfxPointD perim[12];
                         double rx = 8.0 * pscale[0], ry = 8.0 * pscale[1];
                         for (int k = 0; k < 12; ++k) {
@@ -1053,11 +1342,11 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
                             perim[k].x = rot.x + rx * std::cos(ang);
                             perim[k].y = rot.y + ry * std::sin(ang);
                         }
-                        gDrawHost->setColour(ctx, &hdFill);
-                        gDrawHost->draw(ctx, kOfxDrawPrimitivePolygon, perim, 12);
-                        gDrawHost->setColour(ctx, &hdEdge);
-                        gDrawHost->setLineWidth(ctx, 1.0f);
-                        gDrawHost->draw(ctx, kOfxDrawPrimitiveLineLoop, perim, 12);
+                        overlaySetColour(ctx, &hdFill);
+                        overlayDraw(ctx, kOfxDrawPrimitivePolygon, perim, 12);
+                        overlaySetColour(ctx, &hdEdge);
+                        overlaySetLineWidth(ctx, 1.0f);
+                        overlayDraw(ctx, kOfxDrawPrimitiveLineLoop, perim, 12);
                         OfxPointD dot[8];
                         double drx = 2.5 * pscale[0], dry = 2.5 * pscale[1];
                         for (int k = 0; k < 8; ++k) {
@@ -1065,15 +1354,15 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
                             dot[k].x = rot.x + drx * std::cos(ang);
                             dot[k].y = rot.y + dry * std::sin(ang);
                         }
-                        gDrawHost->draw(ctx, kOfxDrawPrimitivePolygon, dot, 8);
+                        overlayDraw(ctx, kOfxDrawPrimitivePolygon, dot, 8);
                     }
                 }
 
                 // Diamonds on edge midpoints: Crop (or the legacy Edge edit
                 // checkbox / Ctrl) exposes one independent edge at a time.
                 if (gPoints.size() >= 3 && (gCropMode || gEdgeEditMode || ctrlHeld())) {
-                    gDrawHost->setColour(ctx, &hdFill);
-                    gDrawHost->setLineWidth(ctx, 1.0f);
+                    overlaySetColour(ctx, &hdFill);
+                    overlaySetLineWidth(ctx, 1.0f);
                     const size_t nn = gPoints.size();
                     for (size_t i = 0; i < nn; ++i) {
                         OfxPointD mid{ (gPoints[i].x + gPoints[(i + 1) % nn].x) * 0.5,
@@ -1097,7 +1386,7 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         // on PenDown makes the toolbar appear to vanish during normal clicks.
         if (canvasSelected) {
             OverlayRect rects[kToolbarButtonCount], panel;
-            if (overlayButtonRects(gPoints, pscale[0], pscale[1], rects, &panel))
+            if (overlayButtonRects(pscale[0], pscale[1], rects, &panel))
                 drawOverlayButtons(ctx, rects, &panel);
         }
 
@@ -1122,9 +1411,6 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 1, &penArr[1]);
         gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 0, &scale[0]);
         gPropHost->propGetDouble(inArgs, kOfxInteractPropPixelScale, 1, &scale[1]);
-        int viewport[2] = { -1, -1 };
-        gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 0, &viewport[0]);
-        gPropHost->propGetInt(inArgs, kOfxInteractPropPenViewportPosition, 1, &viewport[1]);
         OfxPointD rawPen{ penArr[0], penArr[1] };
         OfxPointD pen = displayToShape(rawPen);   // shape space
         // Hit-test in display space, exactly where the handles are drawn.
@@ -1133,38 +1419,41 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         for (OfxPointD &p : dispPoints)
             p = shapeToDisplay(p);
 
-        uiLog("ui: penDown instance=%p pen=(%.3f,%.3f) viewport=(%d,%d) scale=(%.6f,%.6f) points=%zu track=%d",
-              inst, rawPen.x, rawPen.y, viewport[0], viewport[1], scale[0], scale[1], gPoints.size(), gTrackActive);
+        uiLog("ui: penDown instance=%p pen=(%.3f,%.3f) projection=%d scale=(%.6f,%.6f) points=%zu track=%d",
+              inst, rawPen.x, rawPen.y, gViewerProjection.valid ? 1 : 0,
+              scale[0], scale[1], gPoints.size(), gTrackActive);
         gDragIndex = -1;
         endDrag();
 
         // ---- 0) On-screen control box ------------------------------------
-        // The same rectangles are used by Draw and PenDown. The first seven
-        // buttons toggle their Inspector parameters; RESET and CENTER write
-        // the existing transform parameters. Clicking a button starts no drag.
+        // Draw caches the shared layout; PenDown reuses that exact geometry.
+        // All five buttons toggle Inspector parameters without starting a drag.
         {
-            const std::vector<OfxPointD> toolbarPoints = gTrackActive
-                ? trackOutlineDisplay() : dispPoints;
-            OverlayRect rects[kToolbarButtonCount] = {};
+            // Hit-test the exact rectangles from the last Draw. Rebuilding a
+            // layout from a PenDown property can disagree after a zoom/pan or
+            // an Inspector change, and PenDown is not allowed to issue GL calls.
             OverlayRect panel = {};
-            // Use the layout from the last Draw whenever one exists. A pen
-            // event can arrive before the next redraw after a zoom or edit;
-            // recomputing here would hit-test a different toolbar than the
-            // one the user actually clicked.
-            bool haveLayout = gToolbarLayoutValid;
+            const bool projectionCurrent = !gViewerProjection.valid ||
+                (viewerProjectionMatchesReportedScale(gViewerProjection, scale[0], scale[1]) &&
+                 viewerProjectionConsistentWithReportedScale(gViewerProjection, scale[0], scale[1]));
+            const bool haveLayout = gToolbarLayoutValid &&
+                barry_toolbar::layoutMatchesScale(gToolbarLayout, scale[0], scale[1]) &&
+                projectionCurrent;
             if (haveLayout) {
                 panel = gToolbarLayout.panel;
-                for (int i = 0; i < kToolbarButtonCount; ++i)
-                    rects[i] = gToolbarLayout.buttons[i];
-            } else {
-                haveLayout = overlayButtonRects(toolbarPoints, scale[0], scale[1],
-                                                rects, &panel);
+            } else if (gToolbarLayoutValid) {
+                // Do not leave a stale invisible hit area behind after a view
+                // change that has not produced a new Draw yet.
+                gToolbarLayoutValid = false;
+                if (!projectionCurrent)
+                    gViewerProjection.valid = false;
             }
             const int button = haveLayout
                 ? barry_toolbar::buttonAt(gToolbarLayout, rawPen.x, rawPen.y) : -1;
-            uiLog("ui: toolbar hit test layout=%d button=%d pen=(%.3f,%.3f) panel=(%.2f,%.2f)-(%.2f,%.2f)",
-                  haveLayout, button, rawPen.x, rawPen.y,
-                  panel.x0, panel.y0, panel.x1, panel.y1);
+            uiLog("ui: toolbar hit test layout=%d button=%d pen=(%.3f,%.3f) panel=(%.2f,%.2f)-(%.2f,%.2f) projection=%d",
+                  haveLayout ? 1 : 0, button, rawPen.x, rawPen.y,
+                  panel.x0, panel.y0, panel.x1, panel.y1,
+                  gViewerProjection.valid ? 1 : 0);
             if (button >= 0) {
                 void *buttonInst = nullptr;
                 gPropHost->propGetPointer(inArgs, kOfxPropEffectInstance, 0, &buttonInst);
@@ -1180,42 +1469,29 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
                         gParamHost->paramEditBegin(buttonParams, "Viewer button");
                         const barry_toolbar::ToolbarAction buttonAction =
                             barry_toolbar::actionForButton(button);
-                        if (barry_toolbar::isToggle(buttonAction)) {
-                            const char *names[7] = {
-                                pname::kResizeMode, pname::kCropMode, pname::kAddPointMode,
-                                pname::kEdgeEditMode, pname::kLockProportions,
-                                pname::kShowHandles, pname::kControllerLabels
-                            };
-                            const bool current[7] = {
-                                gResizeMode, gCropMode, gAddPointMode, gEdgeEditMode,
-                                gLockProp, gShowHandles, gControllerLabels
-                            };
-                            const bool next = !current[button];
-                            values.setBool(names[button], next);
-                            // Keep the local view coherent before the next Draw.
-                            if (button == 0) gResizeMode = next;
-                            else if (button == 1) gCropMode = next;
-                            else if (button == 2) gAddPointMode = next;
-                            else if (button == 3) gEdgeEditMode = next;
-                            else if (button == 4) gLockProp = next;
-                            else if (button == 5) gShowHandles = next;
-                            else gControllerLabels = next;
-                        } else if (buttonAction == barry_toolbar::ActionReset) {
-                            values.setDouble(pname::kShapeScale, 100.0);
-                            values.setDouble(pname::kShapeWidth, 100.0);
-                            values.setDouble(pname::kShapeHeight, 100.0);
-                            values.setDouble(pname::kShapeRotation, 0.0);
-                            values.setDouble(pname::kOffsetX, 0.0);
-                            values.setDouble(pname::kOffsetY, 0.0);
-                        } else if (buttonAction == barry_toolbar::ActionCenter) {
-                            values.setDouble(pname::kOffsetX, 0.0);
-                            values.setDouble(pname::kOffsetY, 0.0);
+                        const char *parameterName = nullptr;
+                        bool *localValue = nullptr;
+                        switch (buttonAction) {
+                        case barry_toolbar::ActionResize:
+                            parameterName = pname::kResizeMode; localValue = &gResizeMode; break;
+                        case barry_toolbar::ActionCrop:
+                            parameterName = pname::kCropMode; localValue = &gCropMode; break;
+                        case barry_toolbar::ActionAddPoint:
+                            parameterName = pname::kAddPointMode; localValue = &gAddPointMode; break;
+                        case barry_toolbar::ActionEdge:
+                            parameterName = pname::kEdgeEditMode; localValue = &gEdgeEditMode; break;
+                        case barry_toolbar::ActionGuides:
+                            parameterName = pname::kShowHandles; localValue = &gShowHandles; break;
+                        default:
+                            break;
+                        }
+                        if (parameterName && localValue) {
+                            const bool next = !*localValue;
+                            values.setBool(parameterName, next);
+                            *localValue = next;
                         }
                         gParamHost->paramEditEnd(buttonParams);
-                        logLine(buttonAction == barry_toolbar::ActionReset
-                                ? "viewer button: transform reset"
-                                : buttonAction == barry_toolbar::ActionCenter
-                                  ? "viewer button: shape centred" : "viewer button: toggle updated");
+                        logLine("viewer button: toggle updated");
                     }
                 }
                 return kOfxStatOK;
@@ -1658,4 +1934,24 @@ OfxStatus overlayMainV2(const char *action, const void *handle,
         return wasDragging ? kOfxStatOK : kOfxStatReplyDefault;
     }
     return kOfxStatReplyDefault;
+}
+
+OfxStatus overlayMainV2(const char *action, const void *handle,
+                        OfxPropertySetHandle inArgs, OfxPropertySetHandle outArgs)
+{
+    try {
+        return overlayMainImpl(action, handle, inArgs, outArgs, false);
+    } catch (...) {
+        return kOfxStatErrUnknown;
+    }
+}
+
+OfxStatus overlayMainV1(const char *action, const void *handle,
+                        OfxPropertySetHandle inArgs, OfxPropertySetHandle outArgs)
+{
+    try {
+        return overlayMainImpl(action, handle, inArgs, outArgs, true);
+    } catch (...) {
+        return kOfxStatErrUnknown;
+    }
 }

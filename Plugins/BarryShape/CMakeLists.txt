@@ -96,3 +96,9 @@ barry_add_plugin(BarryShape
     src/ParamDefs.cpp
     src/Render.cpp
 )
+
+# The OpenGL backend is loaded dynamically; Unix hosts still need libdl for
+# dlopen/dlsym on older toolchains. Windows uses opengl32.dll directly.
+if(NOT WIN32)
+  target_link_libraries(BarryShape PRIVATE ${CMAKE_DL_LIBS})
+endif()

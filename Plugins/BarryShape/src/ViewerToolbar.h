@@ -8,8 +8,8 @@
 namespace barry_toolbar {
 
 constexpr int kColumns = 5;
-constexpr int kRows = 2;
-constexpr int kButtonCount = 9;
+constexpr int kRows = 1;
+constexpr int kButtonCount = 5;
 constexpr double kCellWidth = 96.0;
 constexpr double kCompactCellWidth = 36.0;
 constexpr double kCellHeight = 36.0;
@@ -26,6 +26,7 @@ struct Layout {
     Rect panel;
     double unitX = 1.0; // canonical units per toolbar pixel
     double unitY = 1.0;
+    double pixelScaleX = 1.0, pixelScaleY = 1.0;
     bool labels = true;
 };
 
@@ -35,18 +36,13 @@ enum ToolbarAction {
     ActionCrop = 1,
     ActionAddPoint = 2,
     ActionEdge = 3,
-    ActionLock = 4,
-    ActionGuides = 5,
-    ActionLabels = 6,
-    ActionReset = 7,
-    ActionCenter = 8
+    ActionGuides = 4
 };
 
 inline const char *label(int index)
 {
     static const char *names[kButtonCount] = {
-        "RESIZE", "CROP", "ADD PT", "EDGE", "LOCK", "GUIDES",
-        "LABELS", "RESET", "CENTER"
+        "RESIZE", "CROP", "ADD PT", "EDGE", "GUIDES"
     };
     return index >= 0 && index < kButtonCount ? names[index] : "";
 }
@@ -54,7 +50,7 @@ inline const char *label(int index)
 inline const char *shortLabel(int index)
 {
     static const char *names[kButtonCount] = {
-        "R", "C", "+", "E", "L", "G", "T", "R", "C"
+        "R", "C", "+", "E", "G"
     };
     return index >= 0 && index < kButtonCount ? names[index] : "";
 }
@@ -67,7 +63,7 @@ inline ToolbarAction actionForButton(int index)
 
 inline bool isToggle(ToolbarAction action)
 {
-    return action >= ActionResize && action <= ActionLabels;
+    return action >= ActionResize && action <= ActionGuides;
 }
 
 inline bool contains(const Rect &r, double x, double y)
@@ -110,18 +106,38 @@ inline bool makeLayout(double panelX, double panelY,
 
     out.unitX = unitX;
     out.unitY = unitY;
+    out.pixelScaleX = pixelScaleX;
+    out.pixelScaleY = pixelScaleY;
     out.labels = showLabels;
     out.panel = Rect{x, y, x + panelWidth, y + panelHeight};
     for (int i = 0; i < kButtonCount; ++i) {
-        const int row = i / kColumns; // row zero is the upper row in display space
+        const int row = i / kColumns;
         const int col = i % kColumns;
-        const double rowOffset = row == 1 ? 0.5 * strideX : 0.0;
-        const double bx = x + rowOffset + col * strideX;
-        const double by = y + (row == 0 ? strideY : 0.0);
+        const double bx = x + col * strideX;
+        const double by = y + (kRows - 1 - row) * strideY;
         out.buttons[i] = Rect{bx, by, bx + faceWidth, by + faceHeight};
     }
-    return std::isfinite(out.panel.x0) && std::isfinite(out.panel.y0) &&
-           std::isfinite(out.panel.x1) && std::isfinite(out.panel.y1);
+    if (!std::isfinite(out.panel.x0) || !std::isfinite(out.panel.y0) ||
+        !std::isfinite(out.panel.x1) || !std::isfinite(out.panel.y1))
+        return false;
+    for (int i = 0; i < kButtonCount; ++i) {
+        const Rect &r = out.buttons[i];
+        if (!std::isfinite(r.x0) || !std::isfinite(r.y0) ||
+            !std::isfinite(r.x1) || !std::isfinite(r.y1))
+            return false;
+    }
+    return true;
+}
+
+inline bool layoutMatchesScale(const Layout &layout, double pixelScaleX, double pixelScaleY)
+{
+    if (!std::isfinite(pixelScaleX) || !std::isfinite(pixelScaleY) ||
+        pixelScaleX <= 0.0 || pixelScaleY <= 0.0)
+        return false;
+    const double toleranceX = 1e-12 + 1e-6 * std::fabs(pixelScaleX);
+    const double toleranceY = 1e-12 + 1e-6 * std::fabs(pixelScaleY);
+    return std::fabs(layout.pixelScaleX - pixelScaleX) <= toleranceX &&
+           std::fabs(layout.pixelScaleY - pixelScaleY) <= toleranceY;
 }
 
 inline int buttonAt(const Layout &layout, double x, double y)
