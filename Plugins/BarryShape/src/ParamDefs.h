@@ -112,7 +112,7 @@ constexpr const char *kLockProportions = "lockProportions";
 constexpr const char *kShowHandles = "showHandles";
 constexpr const char *kControllerLabels = "controllerLabels";
 constexpr const char *kControllerSize = "controllerSize";
-// Toolbar placement: image bottom-left, below shape, or above shape.
+// Toolbar placement: viewer bottom-left, below shape, or above shape.
 constexpr const char *kControllerPos = "controllerPos";
 constexpr const char *kControllerOpacity = "controllerOpacity";
 

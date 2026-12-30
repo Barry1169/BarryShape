@@ -8,8 +8,8 @@
 namespace barry_toolbar {
 
 constexpr int kColumns = 5;
-constexpr int kRows = 2;
-constexpr int kButtonCount = 9;
+constexpr int kRows = 1;
+constexpr int kButtonCount = 5;
 constexpr double kCellWidth = 96.0;
 constexpr double kCompactCellWidth = 36.0;
 constexpr double kCellHeight = 36.0;
@@ -26,6 +26,10 @@ struct Layout {
     Rect panel;
     double unitX = 1.0; // canonical units per toolbar pixel
     double unitY = 1.0;
+    // Canonical units per screen pixel used to build this layout. Keeping
+    // these with the rectangles prevents a stale viewer anchor from changing
+    // the toolbar's size during a later zoom.
+    double pixelScaleX = 1.0, pixelScaleY = 1.0;
     bool labels = true;
 };
 
@@ -35,18 +39,13 @@ enum ToolbarAction {
     ActionCrop = 1,
     ActionAddPoint = 2,
     ActionEdge = 3,
-    ActionLock = 4,
-    ActionGuides = 5,
-    ActionLabels = 6,
-    ActionReset = 7,
-    ActionCenter = 8
+    ActionGuides = 4
 };
 
 inline const char *label(int index)
 {
     static const char *names[kButtonCount] = {
-        "RESIZE", "CROP", "ADD PT", "EDGE", "LOCK", "GUIDES",
-        "LABELS", "RESET", "CENTER"
+        "RESIZE", "CROP", "ADD PT", "EDGE", "GUIDES"
     };
     return index >= 0 && index < kButtonCount ? names[index] : "";
 }
@@ -54,7 +53,7 @@ inline const char *label(int index)
 inline const char *shortLabel(int index)
 {
     static const char *names[kButtonCount] = {
-        "R", "C", "+", "E", "L", "G", "T", "R", "C"
+        "R", "C", "+", "E", "G"
     };
     return index >= 0 && index < kButtonCount ? names[index] : "";
 }
@@ -67,7 +66,7 @@ inline ToolbarAction actionForButton(int index)
 
 inline bool isToggle(ToolbarAction action)
 {
-    return action >= ActionResize && action <= ActionLabels;
+    return action >= ActionResize && action <= ActionGuides;
 }
 
 inline bool contains(const Rect &r, double x, double y)
@@ -110,18 +109,59 @@ inline bool makeLayout(double panelX, double panelY,
 
     out.unitX = unitX;
     out.unitY = unitY;
+    out.pixelScaleX = pixelScaleX;
+    out.pixelScaleY = pixelScaleY;
     out.labels = showLabels;
     out.panel = Rect{x, y, x + panelWidth, y + panelHeight};
     for (int i = 0; i < kButtonCount; ++i) {
-        const int row = i / kColumns; // row zero is the upper row in display space
+        const int row = i / kColumns;
         const int col = i % kColumns;
-        const double rowOffset = row == 1 ? 0.5 * strideX : 0.0;
-        const double bx = x + rowOffset + col * strideX;
-        const double by = y + (row == 0 ? strideY : 0.0);
+        const double bx = x + col * strideX;
+        // Row zero is the upper row in display space. With one row this is
+        // simply the panel's bottom edge, and the face stays inside it.
+        const double by = y + (kRows - 1 - row) * strideY;
         out.buttons[i] = Rect{bx, by, bx + faceWidth, by + faceHeight};
     }
     return std::isfinite(out.panel.x0) && std::isfinite(out.panel.y0) &&
            std::isfinite(out.panel.x1) && std::isfinite(out.panel.y1);
+}
+
+// Convert a canonical viewer layout to the actual top-left window coordinates
+// used by Win32 cursor input. The scale is stored in the layout itself, so the
+// drawing and hit-test paths cannot accidentally use different zoom scales.
+inline bool makeViewerScreenLayout(const Layout &canonical,
+                                   double originX, double originY,
+                                   int viewportHeight, Layout &out)
+{
+    const double scaleX = canonical.pixelScaleX;
+    const double scaleY = canonical.pixelScaleY;
+    if (!std::isfinite(originX) || !std::isfinite(originY) ||
+        !std::isfinite(scaleX) || !std::isfinite(scaleY) ||
+        scaleX <= 0.0 || scaleY <= 0.0 || viewportHeight <= 0)
+        return false;
+
+    const auto convert = [&](const Rect &r, Rect &converted) {
+        const double x0 = (r.x0 - originX) / scaleX;
+        const double x1 = (r.x1 - originX) / scaleX;
+        const double y0 = (r.y0 - originY) / scaleY;
+        const double y1 = (r.y1 - originY) / scaleY;
+        converted = Rect{x0, viewportHeight - 1.0 - y1, x1, viewportHeight - 1.0 - y0};
+        return std::isfinite(converted.x0) && std::isfinite(converted.y0) &&
+               std::isfinite(converted.x1) && std::isfinite(converted.y1);
+    };
+
+    out = canonical;
+    out.unitX = 1.0;
+    out.unitY = 1.0;
+    out.pixelScaleX = 1.0;
+    out.pixelScaleY = 1.0;
+    if (!convert(canonical.panel, out.panel))
+        return false;
+    for (int i = 0; i < kButtonCount; ++i) {
+        if (!convert(canonical.buttons[i], out.buttons[i]))
+            return false;
+    }
+    return true;
 }
 
 inline int buttonAt(const Layout &layout, double x, double y)

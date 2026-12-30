@@ -95,15 +95,19 @@ will not appear until you quit and relaunch it.
      keeps a corner resize proportional.
    - Drag the rotation handle to rotate around the shape's bounding-box center.
      Hold **Shift** to snap to 15-degree increments.
-   - The viewer includes nine working controls: **RESIZE**, **CROP**, **ADD PT**,
-     **EDGE**, **LOCK**, **GUIDES**, **LABELS**, **RESET**, and **CENTER**.
-     The first seven toggle their corresponding Inspector settings; **RESET**
-     restores the transform defaults and **CENTER** clears both offsets. The
+   - The viewer panel has five controls:
+     - **RESIZE** toggles the bounding-box resize/rotate handles.
+     - **CROP** toggles independent edge dragging.
+     - **ADD PT** toggles advanced point editing and edge insertion.
+     - **EDGE** toggles the legacy edge-editing mode.
+     - **GUIDES** shows or hides the viewer handles.
+     **LOCK**, **LABELS**, **RESET**, and **CENTER** are not on-screen buttons.
+     Lock proportions and Show button names remain Inspector options. The
      toolbar is anchored to the viewer by default, stays visible during drags,
-     and viewer pen movement updates its viewport anchor. Controller size/opacity
-     adjust its appearance; **Show button names** switches between full names
-     and compact labels. The legacy below/above-shape position setting remains
-     available for existing projects.
+     keeps a constant screen size while zooming, and uses actual cursor samples
+     for its viewer anchor. Controller size/opacity adjust its appearance. The
+     legacy below/above-shape position setting remains available for existing
+     projects.
 
    Resize updates Width/Height and Rotation through the same parameters as the
    Inspector, preserving existing keys and saved settings. The Inspector's
@@ -144,6 +148,17 @@ will not appear until you quit and relaunch it.
   in your `%TEMP%` folder. Entries prefixed `ui:` cover selection, drawing,
   viewport anchoring, and toolbar hit-testing. Set `OFX_DEBUG_LOG` to `0` in
   `src/Host.cpp` and rebuild to disable file output.
+
+**Viewer toolbar does not hit-test in Windows Resolve**
+
+- Rebuild/reinstall this 64-bit plugin and restart Resolve. Verify the actual
+  `Contents\Win64\BarryShape.ofx` binary, not just the bundle folder.
+- The default toolbar is pinned to the viewer's bottom-left and hit-tests in
+  window coordinates; it is not the image's bottom-left corner.
+- If Windows DPI scaling or a moved/resized viewer causes a mismatch, compare
+  the `ui:` pen/cursor/anchor lines in `%TEMP%\BarryShape.log`. The log also
+  records Resolve's separate `hostViewport` values for diagnostics; that host
+  property is deliberately not used to place or hit-test the toolbar.
 
 **Build errors**
 

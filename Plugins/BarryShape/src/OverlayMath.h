@@ -6,6 +6,96 @@
 #include <cstddef>
 #include <vector>
 
+// Viewer anchoring uses the cursor's actual position in the viewer window,
+// not Resolve's PenViewportPosition. Cursor coordinates are top-left based;
+// the resulting origin is canonical display space at the viewer's bottom-left.
+struct ViewerAnchor {
+    bool valid = false;
+    double originX = 0.0, originY = 0.0;
+    double scaleX = 1.0, scaleY = 1.0;
+    double referencePenX = 0.0, referencePenY = 0.0;
+    int referenceCursorX = 0, referenceCursorY = 0;
+    int viewportWidth = 0, viewportHeight = 0;
+    double reportedScaleX = 1.0, reportedScaleY = 1.0;
+};
+
+static inline bool viewerAnchorFromCursor(double penX, double penY,
+                                           int cursorX, int cursorY,
+                                           int viewportWidth, int viewportHeight,
+                                           double pixelScaleX, double pixelScaleY,
+                                           ViewerAnchor &out)
+{
+    if (!std::isfinite(penX) || !std::isfinite(penY) ||
+        !std::isfinite(pixelScaleX) || !std::isfinite(pixelScaleY) ||
+        pixelScaleX <= 0.0 || pixelScaleY <= 0.0 ||
+        viewportWidth <= 0 || viewportHeight <= 0 ||
+        cursorX < 0 || cursorY < 0 ||
+        cursorX >= viewportWidth || cursorY >= viewportHeight)
+        return false;
+
+    ViewerAnchor candidate;
+    const double viewportY = static_cast<double>(viewportHeight - 1 - cursorY);
+    candidate.originX = penX - cursorX * pixelScaleX;
+    candidate.originY = penY - viewportY * pixelScaleY;
+    candidate.scaleX = pixelScaleX;
+    candidate.scaleY = pixelScaleY;
+    candidate.referencePenX = penX;
+    candidate.referencePenY = penY;
+    candidate.referenceCursorX = cursorX;
+    candidate.referenceCursorY = cursorY;
+    candidate.viewportWidth = viewportWidth;
+    candidate.viewportHeight = viewportHeight;
+    candidate.reportedScaleX = pixelScaleX;
+    candidate.reportedScaleY = pixelScaleY;
+    candidate.valid = std::isfinite(candidate.originX) && std::isfinite(candidate.originY);
+    if (candidate.valid)
+        out = candidate;
+    return candidate.valid;
+}
+
+// A wheel zoom can arrive as a Draw before the next pen event. Keep the last
+// cursor reference point fixed while applying the new reported scale. This is
+// only an interim transform; the next real cursor sample replaces it exactly.
+static inline bool viewerAnchorAtScale(const ViewerAnchor &anchor,
+                                       double pixelScaleX, double pixelScaleY,
+                                       ViewerAnchor &out)
+{
+    if (!anchor.valid || anchor.viewportHeight <= 0 ||
+        !std::isfinite(pixelScaleX) || !std::isfinite(pixelScaleY) ||
+        pixelScaleX <= 0.0 || pixelScaleY <= 0.0)
+        return false;
+
+    ViewerAnchor candidate = anchor;
+    const double referenceViewportY =
+        static_cast<double>(anchor.viewportHeight - 1 - anchor.referenceCursorY);
+    candidate.originX = anchor.referencePenX - anchor.referenceCursorX * pixelScaleX;
+    candidate.originY = anchor.referencePenY - referenceViewportY * pixelScaleY;
+    candidate.scaleX = pixelScaleX;
+    candidate.scaleY = pixelScaleY;
+    candidate.reportedScaleX = pixelScaleX;
+    candidate.reportedScaleY = pixelScaleY;
+    candidate.valid = std::isfinite(candidate.originX) && std::isfinite(candidate.originY);
+    if (candidate.valid)
+        out = candidate;
+    return candidate.valid;
+}
+
+// Convert an actual top-left cursor position back to the canonical display
+// space used by the shared toolbar rectangles.
+static inline bool viewerAnchorCanonical(const ViewerAnchor &anchor,
+                                         int cursorX, int cursorY,
+                                         double &canonicalX, double &canonicalY)
+{
+    if (!anchor.valid || anchor.viewportHeight <= 0 ||
+        cursorX < 0 || cursorY < 0 ||
+        cursorX >= anchor.viewportWidth || cursorY >= anchor.viewportHeight)
+        return false;
+    canonicalX = anchor.originX + cursorX * anchor.scaleX;
+    canonicalY = anchor.originY +
+                 static_cast<double>(anchor.viewportHeight - 1 - cursorY) * anchor.scaleY;
+    return std::isfinite(canonicalX) && std::isfinite(canonicalY);
+}
+
 // Move one closed-polygon edge along its own normal. Only the two vertices
 // belonging to that edge change; all other vertices are copied unchanged.
 // For a rectangle's top edge this raises/lowers just the two top vertices,
